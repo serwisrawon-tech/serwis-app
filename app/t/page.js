@@ -1,0 +1,65 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { sb } from '@/lib/supabase';
+import { useMe, logout } from '@/components/Me';
+import { Plate } from '@/components/ui';
+import { deptName, minutesText } from '@/lib/i18n';
+import { jobReady, elapsedMin } from '@/lib/work';
+
+export default function TechJobs() {
+  const { me, T } = useMe();
+  const router = useRouter();
+  const [list, setList] = useState(null);
+
+  const load = useCallback(async () => {
+    const { data: mine } = await sb()
+      .from('jobs')
+      .select('id, status, position, dept, assignee, started_at, car_id, services(name_uz), cars!inner(make, model, color, plate, closed_at)')
+      .eq('dept', me.dept)
+      .neq('status', 'done')
+      .is('cars.closed_at', null);
+    const carIds = [...new Set((mine || []).map((j) => j.car_id))];
+    const { data: all } = carIds.length
+      ? await sb().from('jobs').select('id, car_id, position, dept, status').in('car_id', carIds)
+      : { data: [] };
+    const rows = (mine || [])
+      .filter((j) => !j.assignee || j.assignee === me.id)
+      .map((j) => ({ ...j, ready: jobReady(j, (all || []).filter((x) => x.car_id === j.car_id)) }))
+      .sort((a, b) => (a.status === 'work' ? 0 : 1) - (b.status === 'work' ? 0 : 1) || (b.ready ? 1 : 0) - (a.ready ? 1 : 0));
+    setList(rows);
+  }, [me]);
+
+  useEffect(() => {
+    load();
+    const i = setInterval(load, 20000);
+    const f = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', f);
+    return () => { clearInterval(i); document.removeEventListener('visibilitychange', f); };
+  }, [load]);
+
+  return (
+    <>
+      <div className="tbar">
+        <span><b>{T('hello')}, {me.full_name}!</b><br /><small>{deptName('uz', me.dept)}</small></span>
+        <button className="back" onClick={() => logout(router)}>{T('logout')}</button>
+      </div>
+      <div className="tl">
+        <h1>{T('my_jobs')}</h1>
+        {!list && <p className="mut">{T('loading')}</p>}
+        {list && !list.length && <p className="empty">{T('no_jobs')}</p>}
+        {list?.map((j) => (
+          <Link key={j.id} href={`/t/job/${j.id}`} className={`jc ${j.ready ? '' : 'wait'}`}>
+            <span className="row"><b>{j.cars.make} {j.cars.model}</b><Plate plate={j.cars.plate} /></span>
+            {j.status === 'work'
+              ? <span className="pill red">{T('st_work')} · {minutesText('uz', elapsedMin(j.started_at))}</span>
+              : <span className="pill blk">{T('st_new')}</span>}
+            <span className="job">{j.services?.name_uz}</span>
+            {!j.ready && <span className="mut sm" style={{ gridColumn: '1/-1' }}>{T('waiting_other')}</span>}
+          </Link>
+        ))}
+      </div>
+    </>
+  );
+}
