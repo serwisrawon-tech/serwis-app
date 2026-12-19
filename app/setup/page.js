@@ -17,7 +17,7 @@ function NotReady({ title, text, detail }) {
 export default async function Setup() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
   if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url.trim())) {
-    return <NotReady title="Zły adres Supabase" text="NEXT_PUBLIC_SUPABASE_URL w Vercel musi wyglądać tak: https://xxxx.supabase.co (bez niczego po .co). Popraw i zrób Redeploy." detail={url ? `Teraz: ${url}` : 'Brak wartości.'} />;
+    return <NotReady title="Zły adres Supabase" text="SUPABASE_URL w Vercel musi wyglądać tak: https://xxxx.supabase.co (bez niczego po .co). Popraw i zrób Redeploy." detail={url ? `Teraz: ${url}` : 'Brak wartości.'} />;
   }
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return <NotReady title="Brak klucza" text="Dodaj SUPABASE_SERVICE_ROLE_KEY w Vercel (Supabase → Project Settings → API Keys → service_role / secret) i zrób Redeploy." />;

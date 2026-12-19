@@ -19,8 +19,8 @@ Stack: Next.js 15, Supabase (Postgres, Auth, Storage), hosted on Vercel.
 ### 2. Vercel
 1. vercel.com → **Add New → Project** → import this GitHub repository.
 2. Under **Environment Variables** add:
-   - `NEXT_PUBLIC_SUPABASE_URL` = Project URL
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` = anon / publishable key
+   - `SUPABASE_URL` = Project URL
+   - `SUPABASE_ANON_KEY` = anon / publishable key (the `NEXT_PUBLIC_` names also work)
    - `SUPABASE_SERVICE_ROLE_KEY` = service_role / secret key (keep it secret)
 3. **Deploy**. After a minute the app is live at `https://<name>.vercel.app`. A custom domain can be added under Settings → Domains.
 
