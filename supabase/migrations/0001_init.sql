@@ -370,3 +370,10 @@ with p(name_pl, name_ru, name_uz, buy, sell) as (values
 )
 insert into parts_prices (part_id, buy_net, sell_net)
 select ins.id, p.buy, p.sell from ins join p using (name_pl);
+
+-- ---------- API access (new Supabase projects may not grant this automatically) ----------
+-- row level security above still decides what each person can see
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables in schema public to anon, authenticated, service_role;
+grant all on all sequences in schema public to anon, authenticated, service_role;
+grant execute on all functions in schema public to anon, authenticated, service_role;

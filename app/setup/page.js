@@ -28,9 +28,10 @@ export default async function Setup() {
   if (test.error) {
     return <NotReady title="Zły klucz SUPABASE_SERVICE_ROLE_KEY" text="W Vercel w SUPABASE_SERVICE_ROLE_KEY musi być klucz service_role (secret), a nie anon / publishable. Popraw go i zrób Redeploy." detail={test.error.message} />;
   }
-  const { count, error } = await admin.from('profiles').select('id', { count: 'exact', head: true });
+  // a normal (not HEAD) request so a database error comes back with its message
+  const { count, error } = await admin.from('profiles').select('id', { count: 'exact' }).limit(1);
   if (error) {
-    return <NotReady title="Baza danych nie jest gotowa" text="Uruchom plik supabase/migrations/0001_init.sql w Supabase (SQL Editor)." detail={error.message} />;
+    return <NotReady title="Baza danych nie jest gotowa" text="Uruchom plik supabase/migrations/0001_init.sql w Supabase (SQL Editor) i sprawdź Project Settings → Data API (włączone, schemat public)." detail={[error.code, error.message, error.hint].filter(Boolean).join(' · ') || JSON.stringify(error)} />;
   }
   if (count > 0) redirect('/login');
   return <SetupForm />;
