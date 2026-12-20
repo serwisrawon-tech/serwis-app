@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 
-export const Plate = ({ plate }) => <span className="plate">{plate}</span>;
+export const Plate = ({ plate }) => (plate ? <span className="plate">{plate}</span> : null);
 
 export function Sheet({ title, onClose, wide, children }) {
   useEffect(() => {

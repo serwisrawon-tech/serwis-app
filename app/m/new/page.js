@@ -7,6 +7,9 @@ import { PhotoPicker, toast } from '@/components/ui';
 import { DEPTS, deptName, svcName } from '@/lib/i18n';
 import { uploadAll } from '@/lib/photos';
 
+// plate, mileage, complaint and photos are optional
+const REQUIRED = ['make', 'model', 'color', 'vin', 'client', 'phone'];
+
 export default function Intake() {
   const { lang, T } = useMe();
   const router = useRouter();
@@ -17,6 +20,7 @@ export default function Intake() {
   const [techs, setTechs] = useState([]);
   const [files, setFiles] = useState([]);
   const [err, setErr] = useState('');
+  const [miss, setMiss] = useState([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -33,19 +37,21 @@ export default function Intake() {
   };
 
   async function save() {
-    if (!f.make.trim() || !f.plate.trim()) return setErr(T('need_make_plate'));
+    const missing = REQUIRED.filter((k) => !f[k].trim());
+    setMiss(missing);
+    if (missing.length) return setErr(`${T('need_fields')}: ${missing.map((k) => T(k)).join(', ')}`);
     if (!divs.length) return setErr(T('need_dept'));
     setErr('');
     setBusy(true);
     try {
       const { data: { user } } = await sb().auth.getUser();
       const { data: car, error } = await sb().from('cars').insert({
-        make: f.make.trim(), model: f.model.trim() || null, color: f.color.trim() || null,
-        plate: f.plate.trim().toUpperCase(), vin: f.vin.trim().toUpperCase() || null,
+        make: f.make.trim(), model: f.model.trim(), color: f.color.trim(),
+        plate: f.plate.trim().toUpperCase() || null, vin: f.vin.trim().toUpperCase(),
         mileage: f.mileage ? parseInt(f.mileage, 10) : null, complaint: f.complaint.trim() || null, created_by: user.id,
       }).select('id').single();
       if (error) throw error;
-      await sb().from('car_clients').insert({ car_id: car.id, name: f.client.trim() || null, phone: f.phone.trim() || null });
+      await sb().from('car_clients').insert({ car_id: car.id, name: f.client.trim(), phone: f.phone.trim() });
       const jobs = divs.map((d, i) => ({ car_id: car.id, service_id: pick[d].service, dept: d, position: i + 1, assignee: pick[d].tech || null }));
       const j = await sb().from('jobs').insert(jobs);
       if (j.error) throw j.error;
@@ -59,11 +65,18 @@ export default function Intake() {
     }
   }
 
-  const field = (k, label, type = 'text') => (
-    <label className="f" htmlFor={`in-${k}`}>{label}
-      <input id={`in-${k}`} type={type} value={f[k]} onChange={set(k)} inputMode={k === 'mileage' ? 'numeric' : undefined} />
-    </label>
-  );
+  const field = (k, label, type = 'text') => {
+    const req = REQUIRED.includes(k);
+    return (
+      <label className="f" htmlFor={`in-${k}`}>
+        <span>{label}{req ? <b style={{ color: 'var(--red)' }}> *</b> : <span className="sm"> ({T('optional')})</span>}</span>
+        <input id={`in-${k}`} type={type} value={f[k]} onChange={(e) => { set(k)(e); setMiss(miss.filter((x) => x !== k)); }}
+          required={req} aria-invalid={miss.includes(k) || undefined}
+          style={miss.includes(k) ? { borderColor: 'var(--red)' } : undefined}
+          inputMode={k === 'mileage' ? 'numeric' : undefined} />
+      </label>
+    );
+  };
 
   return (
     <div style={{ maxWidth: 860 }}>
@@ -72,7 +85,7 @@ export default function Intake() {
         {field('make', T('make'))}{field('model', T('model'))}{field('plate', T('plate'))}{field('color', T('color'))}
         {field('vin', T('vin'))}{field('mileage', T('mileage'), 'number')}{field('client', T('client'))}{field('phone', T('phone'), 'tel')}
       </div>
-      <label className="f" htmlFor="in-complaint" style={{ margin: '10px 0' }}>{T('complaint')}
+      <label className="f" htmlFor="in-complaint" style={{ margin: '10px 0' }}><span>{T('complaint')} <span className="sm">({T('optional')})</span></span>
         <textarea id="in-complaint" rows={2} value={f.complaint} onChange={set('complaint')} />
       </label>
 
@@ -103,7 +116,7 @@ export default function Intake() {
       ))}
 
       <div style={{ marginTop: 18 }}>
-        <PhotoPicker files={files} setFiles={setFiles} label={T('photos_in')} />
+        <PhotoPicker files={files} setFiles={setFiles} label={`${T('photos_in')} (${T('optional')})`} />
       </div>
       {err && <p className="err">{err}</p>}
       <button className="btn big red" disabled={busy} onClick={save}>{busy ? T('loading') : T('save_intake')}</button>

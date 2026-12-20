@@ -79,7 +79,7 @@ create table cars (
   model text,
   color text,
   vin text,
-  plate text not null,
+  plate text,
   complaint text,
   mileage int,
   created_at timestamptz not null default now(),
