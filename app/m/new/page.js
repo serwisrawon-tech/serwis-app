@@ -90,7 +90,7 @@ export default function Intake() {
       </label>
 
       <p className="lbl" style={{ fontWeight: 700, margin: '18px 0 8px' }}>
-        {T('which_depts')} <span className="mut sm">{T('click_order')}</span>
+        {T('which_depts')}<b style={{ color: 'var(--red)' }}> *</b> <span className="mut sm">{T('click_order')}</span>
       </p>
       <div className="divs">
         {DEPTS.map((d) => {
