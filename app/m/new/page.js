@@ -7,8 +7,8 @@ import { PhotoPicker, toast } from '@/components/ui';
 import { DEPTS, deptName, svcName } from '@/lib/i18n';
 import { uploadAll } from '@/lib/photos';
 
-// plate, mileage, complaint and photos are optional
-const REQUIRED = ['make', 'model', 'color', 'vin', 'client', 'phone'];
+// plate, color, mileage, complaint and photos are optional
+const REQUIRED = ['make', 'model', 'vin', 'client', 'phone'];
 
 export default function Intake() {
   const { lang, T } = useMe();
@@ -46,7 +46,7 @@ export default function Intake() {
     try {
       const { data: { user } } = await sb().auth.getUser();
       const { data: car, error } = await sb().from('cars').insert({
-        make: f.make.trim(), model: f.model.trim(), color: f.color.trim(),
+        make: f.make.trim(), model: f.model.trim(), color: f.color.trim() || null,
         plate: f.plate.trim().toUpperCase() || null, vin: f.vin.trim().toUpperCase(),
         mileage: f.mileage ? parseInt(f.mileage, 10) : null, complaint: f.complaint.trim() || null, created_by: user.id,
       }).select('id').single();
