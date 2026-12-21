@@ -32,8 +32,7 @@ export default function Intake() {
   const toggle = (d) => {
     if (divs.includes(d)) return setDivs(divs.filter((x) => x !== d));
     setDivs([...divs, d]);
-    const first = services.find((s) => s.dept === d);
-    setPick((p) => ({ ...p, [d]: p[d] || { service: first?.id || '', tech: '' } }));
+    setPick((p) => ({ ...p, [d]: p[d] || { title: '', price: '', tech: '' } }));
   };
 
   async function save() {
@@ -41,6 +40,8 @@ export default function Intake() {
     setMiss(missing);
     if (missing.length) return setErr(`${T('need_fields')}: ${missing.map((k) => T(k)).join(', ')}`);
     if (!divs.length) return setErr(T('need_dept'));
+    const noTitle = divs.filter((d) => !pick[d]?.title.trim());
+    if (noTitle.length) return setErr(`${T('need_job_text')}: ${noTitle.map((d) => deptName(lang, d)).join(', ')}`);
     setErr('');
     setBusy(true);
     try {
@@ -52,9 +53,14 @@ export default function Intake() {
       }).select('id').single();
       if (error) throw error;
       await sb().from('car_clients').insert({ car_id: car.id, name: f.client.trim(), phone: f.phone.trim() });
-      const jobs = divs.map((d, i) => ({ car_id: car.id, service_id: pick[d].service, dept: d, position: i + 1, assignee: pick[d].tech || null }));
-      const j = await sb().from('jobs').insert(jobs);
+      const jobs = divs.map((d, i) => ({ car_id: car.id, title: pick[d].title.trim(), dept: d, position: i + 1, assignee: pick[d].tech || null }));
+      const j = await sb().from('jobs').insert(jobs).select('id, dept');
       if (j.error) throw j.error;
+      // a price typed at intake (optional); it can also be set later on the car page
+      for (const row of j.data) {
+        const price = Number(pick[row.dept].price);
+        if (price > 0) await sb().from('job_prices').upsert({ job_id: row.id, price_net: price, vat_rate: 23 });
+      }
       await uploadAll(sb(), files, { carId: car.id, kind: 'in' });
       toast(T('saved'));
       router.replace(`/m/car/${car.id}`);
@@ -102,18 +108,39 @@ export default function Intake() {
           );
         })}
       </div>
-      {divs.map((d, i) => (
-        <div className="dj" key={d}>
-          <b>{i + 1}. {deptName(lang, d)}</b>
-          <select aria-label={T('service')} value={pick[d]?.service || ''} onChange={(e) => setPick({ ...pick, [d]: { ...pick[d], service: e.target.value } })}>
-            {services.filter((s) => s.dept === d).map((s) => <option key={s.id} value={s.id}>{svcName(lang, s)}</option>)}
-          </select>
-          <select aria-label={T('tech')} value={pick[d]?.tech || ''} onChange={(e) => setPick({ ...pick, [d]: { ...pick[d], tech: e.target.value } })}>
-            <option value="">{T('any_tech')}</option>
-            {techs.filter((t) => t.dept === d).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-          </select>
-        </div>
-      ))}
+      {divs.map((d, i) => {
+        const up = (k) => (e) => setPick({ ...pick, [d]: { ...pick[d], [k]: e.target.value } });
+        return (
+          <div className="dj" key={d}>
+            <b>{i + 1}. {deptName(lang, d)}</b>
+            <label className="f">{T('what_to_do')}<b style={{ color: 'var(--red)' }}> *</b>
+              <textarea rows={2} value={pick[d]?.title || ''} onChange={up('title')} placeholder={T('what_to_do_ph')} />
+              {services.some((s) => s.dept === d) && (
+                <span className="sug">
+                  {services.filter((s) => s.dept === d).map((s) => (
+                    <button type="button" key={s.id} onClick={() => {
+                      const cur = pick[d]?.title.trim();
+                      const add = svcName(lang, s);
+                      setPick({ ...pick, [d]: { ...pick[d], title: cur ? `${cur}, ${add.toLowerCase()}` : add } });
+                    }}>+ {svcName(lang, s)}</button>
+                  ))}
+                </span>
+              )}
+            </label>
+            <div className="dj2">
+              <label className="f">{T('price_net')} <span className="sm">({T('optional')})</span>
+                <input type="number" min="0" step="10" value={pick[d]?.price || ''} onChange={up('price')} inputMode="decimal" />
+              </label>
+              <label className="f">{T('tech')}
+                <select value={pick[d]?.tech || ''} onChange={up('tech')}>
+                  <option value="">{T('any_tech')}</option>
+                  {techs.filter((t) => t.dept === d).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
+        );
+      })}
 
       <div style={{ marginTop: 18 }}>
         <PhotoPicker files={files} setFiles={setFiles} label={`${T('photos_in')} (${T('optional')})`} />
@@ -126,8 +153,11 @@ export default function Intake() {
         .divs button{position:relative;min-height:64px;border:2px solid var(--line);background:var(--card);border-radius:14px;font:700 22px/1 var(--font-head),sans-serif}
         .divs button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
         .divs em{position:absolute;top:6px;left:8px;font:700 14px/1 var(--font-body),sans-serif;font-style:normal;background:#fff;color:var(--red);border-radius:50%;width:22px;height:22px;display:grid;place-items:center}
-        .dj{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1.4fr) minmax(0,1fr);gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
-        @media(max-width:600px){.dj{grid-template-columns:minmax(0,1fr)}}
+        .dj{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
+        .dj>b{font:700 20px/1 var(--font-head),sans-serif}
+        .dj2{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+        .sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+        .sug button{border:1.5px solid var(--line);background:var(--soft);border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600;color:var(--ink)}
       `}</style>
     </div>
   );

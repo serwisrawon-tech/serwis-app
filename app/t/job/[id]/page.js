@@ -19,20 +19,18 @@ export default function TechJob() {
   const [sheet, setSheet] = useState(null);
   const [files, setFiles] = useState([]);
   const [note, setNote] = useState('');
-  const [parts, setParts] = useState([]);
-  const [chosen, setChosen] = useState([]);
   const [mins, setMins] = useState(30);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     const { data: job } = await sb()
       .from('jobs')
-      .select('id, status, position, dept, assignee, started_at, car_id, services(name_uz), cars(id, make, model, color, plate, complaint)')
+      .select('id, status, position, dept, assignee, started_at, car_id, title, cars(id, make, model, color, plate, complaint)')
       .eq('id', id)
       .maybeSingle();
     if (!job) return router.replace('/t');
     const [{ data: carJobs }, { data: photos }] = await Promise.all([
-      sb().from('jobs').select('id, position, dept, status, services(name_uz)').eq('car_id', job.car_id),
+      sb().from('jobs').select('id, position, dept, status, title').eq('car_id', job.car_id),
       sb().from('photos').select('id, kind, path, created_at').eq('car_id', job.car_id).order('created_at'),
     ]);
     const urls = await signedUrls(sb(), (photos || []).map((p) => p.path));
@@ -40,9 +38,6 @@ export default function TechJob() {
   }, [id, router]);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => {
-    sb().from('parts_catalog').select('id, name_uz').eq('active', true).order('name_uz').then(({ data }) => setParts(data || []));
-  }, []);
 
   if (!d) return <div className="loading">{T('loading')}</div>;
   const { job, carJobs, photos, urls } = d;
@@ -51,7 +46,7 @@ export default function TechJob() {
   const next = carJobs.find((x) => x.position > job.position && x.dept !== job.dept);
 
   const open = (s) => {
-    setFiles([]); setNote(''); setChosen([]);
+    setFiles([]); setNote('');
     if (s === 'done') setMins(Math.max(5, Math.round(elapsedMin(job.started_at) / 5) * 5));
     setSheet(s);
   };
@@ -85,7 +80,7 @@ export default function TechJob() {
 
   const finish = () => run(async () => {
     await uploadAll(sb(), files, { carId: car.id, jobId: job.id, kind: 'after' });
-    const r = await sb().rpc('tech_finish', { p_job: job.id, p_minutes: mins, p_parts: chosen });
+    const r = await sb().rpc('tech_finish', { p_job: job.id, p_minutes: mins });
     if (r.error) throw r.error;
   }, T('finished'), () => router.replace('/t'));
 
@@ -100,7 +95,7 @@ export default function TechJob() {
         {car.color && <p className="mut" style={{ margin: '4px 0 0' }}>{car.color}</p>}
         <div className="jobbox">
           <small>{T('job')}</small>
-          <b>{job.services?.name_uz}</b>
+          <b style={{ whiteSpace: 'pre-line' }}>{job.title}</b>
           {job.status === 'work'
             ? <span className="pill red">{T('st_work')}: {minutesText('uz', elapsedMin(job.started_at))}</span>
             : <span className="pill" style={{ background: '#fff', color: '#000' }}>{T('st_new')}</span>}
@@ -148,19 +143,6 @@ export default function TechJob() {
         <Sheet title={T('job_done_title')} onClose={() => setSheet(null)}>
           <p className="mut" style={{ marginTop: -6 }}>{T('photo_after')}</p>
           <PhotoPicker files={files} setFiles={setFiles} label={T('take_photo')} />
-          {parts.length > 0 && (
-            <>
-              <p className="lbl">{T('parts_used')}</p>
-              <div className="chips">
-                {parts.map((p) => (
-                  <button key={p.id} aria-pressed={chosen.includes(p.id)}
-                    onClick={() => setChosen(chosen.includes(p.id) ? chosen.filter((x) => x !== p.id) : [...chosen, p.id])}>
-                    {p.name_uz}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
           <p className="lbl">{T('time_spent')}</p>
           <div className="stepper">
             <button onClick={() => setMins(Math.max(5, mins - 15))} aria-label="-15">−</button>

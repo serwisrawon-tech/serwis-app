@@ -4,7 +4,7 @@ import { useParams } from 'next/navigation';
 import { sb } from '@/lib/supabase';
 import { useMe } from '@/components/Me';
 import { Plate, PhotoGrid, PhotoPicker, Route, toast } from '@/components/ui';
-import { deptName, svcName, minutesText, locale } from '@/lib/i18n';
+import { DEPTS, deptName, minutesText, locale } from '@/lib/i18n';
 import { carStatus, route, byPos, elapsedMin } from '@/lib/work';
 import { totals, zl, gross } from '@/lib/money';
 import { uploadAll, signedUrls } from '@/lib/photos';
@@ -15,11 +15,10 @@ export default function CarPage() {
   const { id } = useParams();
   const { me, lang, T } = useMe();
   const [d, setD] = useState(null);
-  const [services, setServices] = useState([]);
   const [techs, setTechs] = useState([]);
-  const [catalog, setCatalog] = useState([]);
-  const [nj, setNj] = useState({ service: '', tech: '' });
-  const [np, setNp] = useState({ name: '', part_id: '', buy: '', sell: '', vat: 23, qty: 1 });
+  const [nj, setNj] = useState({ dept: 'mech', title: '', price: '', tech: '' });
+  const blankPart = { name: '', supplier: '', buy: '', sell: '', vat: 23, qty: 1 };
+  const [np, setNp] = useState(blankPart);
   const [method, setMethod] = useState('card');
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -27,7 +26,7 @@ export default function CarPage() {
   const load = useCallback(async () => {
     const [car, jobs, parts, issues, photos] = await Promise.all([
       sb().from('cars').select('*, car_clients(name, phone)').eq('id', id).maybeSingle(),
-      sb().from('jobs').select('*, services(name_pl, name_ru), job_prices(price_net, vat_rate), profiles(full_name)').eq('car_id', id),
+      sb().from('jobs').select('*, job_prices(price_net, vat_rate), profiles(full_name)').eq('car_id', id),
       sb().from('car_parts').select('*').eq('car_id', id).order('created_at'),
       sb().from('issues').select('*, reporter:profiles!issues_reported_by_fkey(full_name)').eq('car_id', id).order('created_at'),
       sb().from('photos').select('*').eq('car_id', id).order('created_at'),
@@ -38,11 +37,7 @@ export default function CarPage() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    sb().from('services').select('id, name_pl, name_ru, dept, service_prices(price_net, vat_rate)').eq('active', true).order('sort')
-      .then(({ data }) => { setServices(data || []); setNj((x) => ({ ...x, service: x.service || data?.[0]?.id || '' })); });
     sb().from('profiles').select('id, full_name, dept').eq('role', 'tech').eq('active', true).order('full_name').then(({ data }) => setTechs(data || []));
-    sb().from('parts_catalog').select('id, name_pl, name_ru, parts_prices(buy_net, sell_net, vat_rate)').eq('active', true).order('name_pl')
-      .then(({ data }) => setCatalog(data || []));
   }, []);
 
   if (!d) return <p className="mut">{T('loading')}</p>;
@@ -72,24 +67,24 @@ export default function CarPage() {
   const setPrice = (j, price_net, vat_rate) =>
     act(() => sb().from('job_prices').upsert({ job_id: j.id, price_net: Number(price_net) || 0, vat_rate: Number(vat_rate) }));
   const addJob = () => {
-    const s = services.find((x) => x.id === nj.service);
-    if (!s) return;
+    if (!nj.title.trim()) return toast(T('need_job_text'));
     const pos = Math.max(0, ...jobs.map((j) => j.position)) + 1;
-    act(() => sb().from('jobs').insert({ car_id: car.id, service_id: s.id, dept: s.dept, position: pos, assignee: nj.tech || null }));
-  };
-  const pickCatalog = (pid) => {
-    const c = catalog.find((x) => x.id === pid);
-    const pr = c?.parts_prices || {};
-    setNp({ ...np, part_id: pid, name: c ? c.name_pl : '', buy: pr.buy_net ?? '', sell: pr.sell_net ?? '', vat: pr.vat_rate ?? 23 });
+    act(async () => {
+      const r = await sb().from('jobs').insert({ car_id: car.id, title: nj.title.trim(), dept: nj.dept, position: pos, assignee: nj.tech || null }).select('id').single();
+      if (r.error) return r;
+      if (Number(nj.price) > 0) await sb().from('job_prices').upsert({ job_id: r.data.id, price_net: Number(nj.price), vat_rate: 23 });
+      setNj({ ...nj, title: '', price: '', tech: '' });
+      return r;
+    });
   };
   const addPart = () => {
     if (!np.name.trim()) return;
     act(async () => {
       const r = await sb().from('car_parts').insert({
-        car_id: car.id, part_id: np.part_id || null, name: np.name.trim(), qty: Number(np.qty) || 1,
+        car_id: car.id, name: np.name.trim(), supplier: np.supplier.trim() || null, qty: Number(np.qty) || 1,
         buy_net: Number(np.buy) || 0, sell_net: Number(np.sell) || Number(np.buy) || 0, vat_rate: Number(np.vat), added_by: me.id,
       });
-      if (!r.error) setNp({ name: '', part_id: '', buy: '', sell: '', vat: 23, qty: 1 });
+      if (!r.error) setNp(blankPart);
       return r;
     });
   };
@@ -160,7 +155,12 @@ export default function CarPage() {
             <tbody>
               {jobs.map((j) => (
                 <tr key={j.id}>
-                  <td data-l={T('service')}>{svcName(lang, j.services)}</td>
+                  <td data-l={T('service')}>
+                    {closed ? j.title : (
+                      <textarea rows={1} defaultValue={j.title || ''} aria-label={T('what_to_do')} style={{ minWidth: 180, minHeight: 38, padding: '6px 8px' }}
+                        onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== (j.title || '') && act(() => sb().from('jobs').update({ title: e.target.value.trim() }).eq('id', j.id))} />
+                    )}
+                  </td>
                   <td data-l={T('dept')}>{deptName(lang, j.dept)}</td>
                   <td data-l={T('tech')}>
                     {j.status === 'new' && !closed ? (
@@ -188,12 +188,14 @@ export default function CarPage() {
           </table>
           {!closed && (
             <div className="addr">
-              <select aria-label={T('service')} value={nj.service} onChange={(e) => setNj({ ...nj, service: e.target.value, tech: '' })}>
-                {services.map((s) => <option key={s.id} value={s.id}>{svcName(lang, s)} ({deptName(lang, s.dept)})</option>)}
+              <select aria-label={T('dept')} value={nj.dept} onChange={(e) => setNj({ ...nj, dept: e.target.value, tech: '' })}>
+                {DEPTS.map((d) => <option key={d} value={d}>{deptName(lang, d)}</option>)}
               </select>
+              <input type="text" placeholder={T('what_to_do')} aria-label={T('what_to_do')} value={nj.title} onChange={(e) => setNj({ ...nj, title: e.target.value })} style={{ gridColumn: 'span 2' }} />
+              <input type="number" min="0" step="10" placeholder={T('price_net')} aria-label={T('price_net')} value={nj.price} onChange={(e) => setNj({ ...nj, price: e.target.value })} />
               <select aria-label={T('tech')} value={nj.tech} onChange={(e) => setNj({ ...nj, tech: e.target.value })}>
                 <option value="">{T('any_tech')}</option>
-                {techs.filter((t) => t.dept === services.find((s) => s.id === nj.service)?.dept).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+                {techs.filter((t) => t.dept === nj.dept).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
               </select>
               <button className="btn blk" disabled={busy} onClick={addJob}>{T('add_job')}</button>
             </div>
@@ -201,12 +203,13 @@ export default function CarPage() {
 
           <h3 className="h3">{T('parts')}</h3>
           <div className="scroll">
-            <table className="tb" style={{ minWidth: 640 }}>
-              <thead><tr><th>{T('part')}</th><th>{T('qty')}</th><th>{T('buy_net')}</th><th>{T('vat')}</th><th>{T('buy_gross')}</th><th>{T('sell_net')}</th><th>{T('status')}</th><th></th></tr></thead>
+            <table className="tb" style={{ minWidth: 760 }}>
+              <thead><tr><th>{T('part')}</th><th>{T('supplier')}</th><th>{T('qty')}</th><th>{T('buy_net')}</th><th>{T('vat')}</th><th>{T('buy_gross')}</th><th>{T('sell_net')}</th><th>{T('status')}</th><th></th></tr></thead>
               <tbody>
                 {parts.map((p) => (
                   <tr key={p.id}>
                     <td>{p.name}</td>
+                    <td><input type="text" defaultValue={p.supplier || ''} disabled={closed} aria-label={T('supplier')} onBlur={(e) => e.target.value.trim() !== (p.supplier || '') && updPart(p, { supplier: e.target.value.trim() || null })} /></td>
                     <td><input type="number" min="0" step="1" defaultValue={p.qty} disabled={closed} style={{ maxWidth: 70 }} onBlur={(e) => Number(e.target.value) !== Number(p.qty) && updPart(p, { qty: Number(e.target.value) || 1 })} /></td>
                     <td><input type="number" min="0" step="1" defaultValue={p.buy_net} disabled={closed} onBlur={(e) => Number(e.target.value) !== Number(p.buy_net) && updPart(p, { buy_net: Number(e.target.value) || 0 })} /></td>
                     <td>
@@ -224,17 +227,14 @@ export default function CarPage() {
                     <td>{!closed && <button className="btn sm line" disabled={busy} onClick={() => act(() => sb().from('car_parts').delete().eq('id', p.id))}>{T('del')}</button>}</td>
                   </tr>
                 ))}
-                {!parts.length && <tr><td colSpan={8} className="mut">{T('no_parts')}</td></tr>}
+                {!parts.length && <tr><td colSpan={9} className="mut">{T('no_parts')}</td></tr>}
               </tbody>
             </table>
           </div>
           {!closed && (
             <div className="addp">
-              <select aria-label={T('parts_catalog')} value={np.part_id} onChange={(e) => pickCatalog(e.target.value)}>
-                <option value="">— {T('parts_catalog')} —</option>
-                {catalog.map((c) => <option key={c.id} value={c.id}>{lang === 'ru' ? c.name_ru : c.name_pl}</option>)}
-              </select>
-              <input type="text" placeholder={T('part_name')} aria-label={T('part_name')} value={np.name} onChange={(e) => setNp({ ...np, name: e.target.value })} />
+              <input type="text" placeholder={T('part_name')} aria-label={T('part_name')} value={np.name} onChange={(e) => setNp({ ...np, name: e.target.value })} style={{ gridColumn: 'span 2' }} />
+              <input type="text" placeholder={T('supplier')} aria-label={T('supplier')} value={np.supplier} onChange={(e) => setNp({ ...np, supplier: e.target.value })} />
               <input type="number" placeholder={T('qty')} aria-label={T('qty')} value={np.qty} min="1" onChange={(e) => setNp({ ...np, qty: e.target.value })} />
               <input type="number" placeholder={T('buy_net')} aria-label={T('buy_net')} value={np.buy} min="0" onChange={(e) => setNp({ ...np, buy: e.target.value })} />
               <select aria-label={T('vat')} value={np.vat} onChange={(e) => setNp({ ...np, vat: e.target.value })}>

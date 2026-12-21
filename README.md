@@ -3,8 +3,8 @@
 A web app for a car workshop. Each car is a project that moves through divisions (mechanics, body work, paint shop, electrics). Technicians use their phones in Uzbek, the manager and the owner use a Polish or Russian panel.
 
 - **Technicians** (`/t`): their division's jobs, Accept / Problem found / Done, photos from the camera, parts used, time spent. They never see prices or client contact details: the database blocks it, not only the screen.
-- **Manager** (`/m`): board by status with a division filter, car intake with the order of divisions, job prices, parts with netto/VAT/brutto, decisions on reported problems, handing over with payment.
-- **Owner** (`/o`): revenue, profit, parts cost, payments, by division, by day, per car and per technician; price list; people and PINs.
+- **Manager** (`/m`): board by status with a division filter, car intake where each division's work is written by hand, prices typed per car, parts typed in with supplier and netto/VAT/brutto, decisions on reported problems, handing over with payment.
+- **Owner** (`/o`): revenue, profit, parts cost, payments, by division, by day, per car and per technician; job suggestions; people and PINs.
 
 Stack: Next.js 15, Supabase (Postgres, Auth, Storage), hosted on Vercel.
 
@@ -12,7 +12,7 @@ Stack: Next.js 15, Supabase (Postgres, Auth, Storage), hosted on Vercel.
 
 ### 1. Supabase
 1. supabase.com → **New project**. Region: **Central EU (Frankfurt)**. Save the database password somewhere safe.
-2. **SQL Editor** → New query → paste the whole file `supabase/migrations/0001_init.sql` → **Run**. It creates the tables, security rules, the photo storage and a starting price list.
+2. **SQL Editor** → New query → paste `supabase/migrations/0001_init.sql` → **Run**. Then do the same, in order, for `0002_optional_plate.sql` and `0003_custom_jobs.sql`. Together they create the tables, security rules, photo storage and a list of job suggestions.
 3. **Authentication → Sign In / Providers → Email**: turn **off** "Confirm email" (people get logins from the owner, nobody signs up alone). Also turn off **Allow new users to sign up**.
 4. **Project Settings → API**: copy the **Project URL**, the **anon / publishable** key and the **service_role / secret** key.
 
@@ -27,7 +27,7 @@ Stack: Next.js 15, Supabase (Postgres, Auth, Storage), hosted on Vercel.
 ### 3. First start
 1. Open the site: it shows **Pierwsze uruchomienie**. Create the owner account (login + password).
 2. Log in → **Ludzie**: add the manager and each technician with a login, a 6-digit PIN and a division.
-3. **Cennik**: check service prices and the parts catalog (names in PL/RU/UZ, purchase and sale prices, VAT).
+3. **Szablony prac**: edit the list of common jobs that appear as suggestions at intake (no prices: every job and part is priced by hand on the car).
 4. Technicians open the site on their phones, log in once, and add it to the home screen (Share → Add to Home Screen) so it opens like an app.
 
 ## Running locally

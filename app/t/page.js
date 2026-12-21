@@ -16,7 +16,7 @@ export default function TechJobs() {
   const load = useCallback(async () => {
     const { data: mine } = await sb()
       .from('jobs')
-      .select('id, status, position, dept, assignee, started_at, car_id, services(name_uz), cars!inner(make, model, color, plate, closed_at)')
+      .select('id, status, position, dept, assignee, started_at, car_id, title, cars!inner(make, model, color, plate, closed_at)')
       .eq('dept', me.dept)
       .neq('status', 'done')
       .is('cars.closed_at', null);
@@ -55,7 +55,7 @@ export default function TechJobs() {
             {j.status === 'work'
               ? <span className="pill red">{T('st_work')} · {minutesText('uz', elapsedMin(j.started_at))}</span>
               : <span className="pill blk">{T('st_new')}</span>}
-            <span className="job">{j.services?.name_uz}</span>
+            <span className="job">{j.title}</span>
             {!j.ready && <span className="mut sm" style={{ gridColumn: '1/-1' }}>{T('waiting_other')}</span>}
           </Link>
         ))}
