@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import Link from 'next/link';
 import { sb } from '@/lib/supabase';
 import { useMe } from '@/components/Me';
 import { Plate, PhotoGrid, PhotoPicker, Route, toast } from '@/components/ui';
@@ -45,6 +46,7 @@ export default function CarPage() {
   const { car, jobs, parts, issues, photos, urls } = d;
   const st = carStatus(car, jobs, issues);
   const tt = totals(jobs, parts);
+  const noPrice = parts.filter((p) => !(Number(p.sell_net) > 0));
   const closed = !!car.closed_at;
   const when = (x) => new Date(x).toLocaleString(locale(lang), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const KIND = { in: T('received'), before: T('job_work'), issue: T('issue_badge'), after: T('job_done') };
@@ -83,6 +85,7 @@ export default function CarPage() {
       const r = await sb().from('car_parts').insert({
         car_id: car.id, name: np.name.trim(), supplier: np.supplier.trim() || null, qty: Number(np.qty) || 1,
         buy_net: Number(np.buy) || 0, sell_net: Number(np.sell) || Number(np.buy) || 0, vat_rate: Number(np.vat), added_by: me.id,
+        status: Number(np.buy) > 0 ? 'ordered' : 'needed',
       });
       if (!r.error) setNp(blankPart);
       return r;
@@ -100,6 +103,7 @@ export default function CarPage() {
         <h1>{car.make} {car.model}</h1>
         <Plate plate={car.plate} />
         <span className={`pill ${st === 'issue' ? 'red' : st === 'out' ? 'out' : 'blk'}`}>{T('st_' + st)}</span>
+        <Link href={`/k/${car.id}`} className="btn red" style={{ marginLeft: 'auto' }}>{T('client_view')}</Link>
       </div>
       <Route items={route(jobs)} name={(x) => deptName(lang, x)} />
 
@@ -211,17 +215,17 @@ export default function CarPage() {
                     <td>{p.name}</td>
                     <td><input type="text" defaultValue={p.supplier || ''} disabled={closed} aria-label={T('supplier')} onBlur={(e) => e.target.value.trim() !== (p.supplier || '') && updPart(p, { supplier: e.target.value.trim() || null })} /></td>
                     <td><input type="number" min="0" step="1" defaultValue={p.qty} disabled={closed} style={{ maxWidth: 70 }} onBlur={(e) => Number(e.target.value) !== Number(p.qty) && updPart(p, { qty: Number(e.target.value) || 1 })} /></td>
-                    <td><input type="number" min="0" step="1" defaultValue={p.buy_net} disabled={closed} onBlur={(e) => Number(e.target.value) !== Number(p.buy_net) && updPart(p, { buy_net: Number(e.target.value) || 0 })} /></td>
+                    <td><input type="number" min="0" step="1" defaultValue={p.buy_net} disabled={closed} style={Number(p.buy_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.buy_net) && updPart(p, { buy_net: Number(e.target.value) || 0 })} /></td>
                     <td>
                       <select value={Number(p.vat_rate)} disabled={closed} onChange={(e) => updPart(p, { vat_rate: Number(e.target.value) })}>
                         {VATS.map((v) => <option key={v} value={v}>{v}%</option>)}
                       </select>
                     </td>
                     <td>{zl(gross(p.buy_net, p.vat_rate) * p.qty)}</td>
-                    <td><input type="number" min="0" step="1" defaultValue={p.sell_net} disabled={closed} onBlur={(e) => Number(e.target.value) !== Number(p.sell_net) && updPart(p, { sell_net: Number(e.target.value) || 0 })} /></td>
+                    <td><input type="number" min="0" step="1" defaultValue={p.sell_net} disabled={closed} style={Number(p.sell_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.sell_net) && updPart(p, { sell_net: Number(e.target.value) || 0 })} /></td>
                     <td>
                       <select value={p.status} disabled={closed} onChange={(e) => updPart(p, { status: e.target.value })}>
-                        {['ordered', 'arrived', 'installed'].map((s) => <option key={s} value={s}>{T('part_' + s)}</option>)}
+                        {['needed', 'ordered', 'arrived', 'installed'].map((s) => <option key={s} value={s}>{T('part_' + s)}</option>)}
                       </select>
                     </td>
                     <td>{!closed && <button className="btn sm line" disabled={busy} onClick={() => act(() => sb().from('car_parts').delete().eq('id', p.id))}>{T('del')}</button>}</td>
@@ -254,6 +258,9 @@ export default function CarPage() {
             <div className="pr"><span>{T('profit')}</span><b>{zl(tt.profit)}</b></div>
           </div>
 
+          {!closed && noPrice.length > 0 && (
+            <p className="err">{T('parts_no_price')}: {noPrice.map((p) => p.name).join(', ')}</p>
+          )}
           {closed ? (
             <p className="paid">{T('closed_info')} {when(car.closed_at)}, {T('paid_by')}: {T(car.pay_method)} · {zl(car.paid_gross)}</p>
           ) : st === 'ready' ? (

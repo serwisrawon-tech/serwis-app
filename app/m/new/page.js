@@ -21,6 +21,7 @@ export default function Intake() {
   const [files, setFiles] = useState([]);
   const [err, setErr] = useState('');
   const [miss, setMiss] = useState([]);
+  const [toOrder, setToOrder] = useState([{ name: '', qty: 1 }]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -60,6 +61,14 @@ export default function Intake() {
       for (const row of j.data) {
         const price = Number(pick[row.dept].price);
         if (price > 0) await sb().from('job_prices').upsert({ job_id: row.id, price_net: price, vat_rate: 23 });
+      }
+      // parts written down at intake: names only, priced later when they arrive
+      const need = toOrder.filter((x) => x.name.trim()).map((x) => ({
+        car_id: car.id, name: x.name.trim(), qty: Number(x.qty) || 1, status: 'needed', added_by: user.id,
+      }));
+      if (need.length) {
+        const pr = await sb().from('car_parts').insert(need);
+        if (pr.error) throw pr.error;
       }
       await uploadAll(sb(), files, { carId: car.id, kind: 'in' });
       toast(T('saved'));
@@ -142,6 +151,22 @@ export default function Intake() {
         );
       })}
 
+      <p style={{ fontWeight: 700, margin: '20px 0 4px' }}>
+        {T('parts_to_order')} <span className="mut sm">({T('optional')})</span>
+      </p>
+      <p className="mut sm" style={{ margin: '0 0 8px' }}>{T('parts_to_order_hint')}</p>
+      {toOrder.map((x, i) => (
+        <div className="po" key={i}>
+          <input type="text" placeholder={T('part_name')} aria-label={T('part_name')} value={x.name}
+            onChange={(e) => setToOrder(toOrder.map((y, k) => (k === i ? { ...y, name: e.target.value } : y)))} />
+          <input type="number" min="1" aria-label={T('qty')} value={x.qty}
+            onChange={(e) => setToOrder(toOrder.map((y, k) => (k === i ? { ...y, qty: e.target.value } : y)))} />
+          <button type="button" className="btn line" aria-label={T('del')}
+            onClick={() => setToOrder(toOrder.length > 1 ? toOrder.filter((_, k) => k !== i) : [{ name: '', qty: 1 }])}>×</button>
+        </div>
+      ))}
+      <button type="button" className="btn sm line" onClick={() => setToOrder([...toOrder, { name: '', qty: 1 }])}>+ {T('add_part')}</button>
+
       <div style={{ marginTop: 18 }}>
         <PhotoPicker files={files} setFiles={setFiles} label={`${T('photos_in')} (${T('optional')})`} />
       </div>
@@ -156,6 +181,7 @@ export default function Intake() {
         .dj{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
         .dj>b{font:700 20px/1 var(--font-head),sans-serif}
         .dj2{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+        .po{display:grid;grid-template-columns:minmax(0,1fr) 80px 46px;gap:8px;margin-bottom:8px}
         .sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
         .sug button{border:1.5px solid var(--line);background:var(--soft);border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600;color:var(--ink)}
       `}</style>

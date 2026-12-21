@@ -12,7 +12,7 @@ Stack: Next.js 15, Supabase (Postgres, Auth, Storage), hosted on Vercel.
 
 ### 1. Supabase
 1. supabase.com → **New project**. Region: **Central EU (Frankfurt)**. Save the database password somewhere safe.
-2. **SQL Editor** → New query → paste `supabase/migrations/0001_init.sql` → **Run**. Then do the same, in order, for `0002_optional_plate.sql` and `0003_custom_jobs.sql`. Together they create the tables, security rules, photo storage and a list of job suggestions.
+2. **SQL Editor** → New query → paste `supabase/migrations/0001_init.sql` → **Run**. Then do the same, in order, for `0002_optional_plate.sql` `0003_custom_jobs.sql` and `0004_parts_to_order.sql`. Together they create the tables, security rules, photo storage and a list of job suggestions.
 3. **Authentication → Sign In / Providers → Email**: turn **off** "Confirm email" (people get logins from the owner, nobody signs up alone). Also turn off **Allow new users to sign up**.
 4. **Project Settings → API**: copy the **Project URL**, the **anon / publishable** key and the **service_role / secret** key.
 
