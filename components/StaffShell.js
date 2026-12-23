@@ -11,7 +11,7 @@ function Bar() {
     ['/m', T('nav_board')],
     ['/m/new', T('nav_new')],
     ['/o', T('nav_reports')],
-    ...(me.role === 'owner' ? [['/o/prices', T('nav_prices')], ['/o/people', T('nav_people')]] : []),
+    ...(me.role === 'owner' ? [['/o/payouts', T('nav_payouts')], ['/o/prices', T('nav_prices')], ['/o/people', T('nav_people')]] : []),
   ];
   return (
     <header className="top">

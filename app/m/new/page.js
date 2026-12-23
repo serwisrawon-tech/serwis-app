@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { sb } from '@/lib/supabase';
 import { useMe } from '@/components/Me';
 import { PhotoPicker, toast } from '@/components/ui';
+import ServicePicker from '@/components/ServicePicker';
 import { DEPTS, deptName, svcName } from '@/lib/i18n';
 import { uploadAll } from '@/lib/photos';
 
@@ -15,7 +16,7 @@ export default function Intake() {
   const router = useRouter();
   const [f, setF] = useState({ make: '', model: '', color: '', plate: '', vin: '', mileage: '', client: '', phone: '', complaint: '' });
   const [divs, setDivs] = useState([]);
-  const [pick, setPick] = useState({});
+  const [lines, setLines] = useState([]); // one line = one job: { key, dept, svc, title, price, tech }
   const [services, setServices] = useState([]);
   const [techs, setTechs] = useState([]);
   const [files, setFiles] = useState([]);
@@ -25,23 +26,31 @@ export default function Intake() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    sb().from('services').select('id, name_pl, name_ru, dept').eq('active', true).order('sort').then(({ data }) => setServices(data || []));
+    sb().from('services').select('id, name_pl, name_ru, name_uz, dept').eq('active', true).order('sort').order('name_pl').then(({ data }) => setServices(data || []));
     sb().from('profiles').select('id, full_name, dept').eq('role', 'tech').eq('active', true).order('full_name').then(({ data }) => setTechs(data || []));
   }, []);
 
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const toggle = (d) => {
-    if (divs.includes(d)) return setDivs(divs.filter((x) => x !== d));
-    setDivs([...divs, d]);
-    setPick((p) => ({ ...p, [d]: p[d] || { title: '', price: '', tech: '' } }));
+  const own = (d) => ({ key: crypto.randomUUID(), dept: d, svc: null, title: '', price: '', tech: '' });
+  const apply = (ls) => {
+    setLines(ls);
+    // divisions keep the order in which they were first chosen
+    setDivs((old) => [...old.filter((d) => ls.some((l) => l.dept === d)), ...new Set(ls.map((l) => l.dept).filter((d) => !old.includes(d)))]);
   };
+  const toggleDept = (d) => apply(divs.includes(d) ? lines.filter((l) => l.dept !== d) : [...lines, own(d)]);
+  const toggleService = (s) => {
+    if (lines.some((l) => l.svc === s.id)) return apply(lines.filter((l) => l.svc !== s.id));
+    // a picked service replaces an untouched empty line of the same division
+    apply([...lines.filter((l) => l.dept !== s.dept || l.svc || l.title.trim() || l.price), { ...own(s.dept), svc: s.id, title: svcName(lang, s) }]);
+  };
+  const up = (key, k) => (e) => setLines(lines.map((l) => (l.key === key ? { ...l, [k]: e.target.value } : l)));
 
   async function save() {
     const missing = REQUIRED.filter((k) => !f[k].trim());
     setMiss(missing);
     if (missing.length) return setErr(`${T('need_fields')}: ${missing.map((k) => T(k)).join(', ')}`);
-    if (!divs.length) return setErr(T('need_dept'));
-    const noTitle = divs.filter((d) => !pick[d]?.title.trim());
+    if (!lines.length) return setErr(T('need_services'));
+    const noTitle = divs.filter((d) => lines.some((l) => l.dept === d && !l.title.trim()));
     if (noTitle.length) return setErr(`${T('need_job_text')}: ${noTitle.map((d) => deptName(lang, d)).join(', ')}`);
     setErr('');
     setBusy(true);
@@ -54,13 +63,17 @@ export default function Intake() {
       }).select('id').single();
       if (error) throw error;
       await sb().from('car_clients').insert({ car_id: car.id, name: f.client.trim(), phone: f.phone.trim() });
-      const jobs = divs.map((d, i) => ({ car_id: car.id, title: pick[d].title.trim(), dept: d, position: i + 1, assignee: pick[d].tech || null }));
-      const j = await sb().from('jobs').insert(jobs).select('id, dept');
+      const ordered = divs.flatMap((d) => lines.filter((l) => l.dept === d));
+      const jobs = ordered.map((l, i) => ({ car_id: car.id, service_id: l.svc, title: l.title.trim(), dept: l.dept, position: i + 1, assignee: l.tech || null }));
+      const j = await sb().from('jobs').insert(jobs).select('id, position');
       if (j.error) throw j.error;
-      // a price typed at intake (optional); it can also be set later on the car page
-      for (const row of j.data) {
-        const price = Number(pick[row.dept].price);
-        if (price > 0) await sb().from('job_prices').upsert({ job_id: row.id, price_net: price, vat_rate: 23 });
+      // prices typed at intake (optional); they can also be set later on the car page
+      const prices = j.data
+        .map((row) => ({ job_id: row.id, price_net: Number(ordered[row.position - 1].price) || 0, vat_rate: 23 }))
+        .filter((x) => x.price_net > 0);
+      if (prices.length) {
+        const r = await sb().from('job_prices').upsert(prices);
+        if (r.error) throw r.error;
       }
       // parts written down at intake: names only, priced later when they arrive
       const need = toOrder.filter((x) => x.name.trim()).map((x) => ({
@@ -103,6 +116,8 @@ export default function Intake() {
       <label className="f" htmlFor="in-complaint" style={{ margin: '10px 0' }}><span>{T('complaint')} <span className="sm">({T('optional')})</span></span>
         <textarea id="in-complaint" rows={2} value={f.complaint} onChange={set('complaint')} />
       </label>
+      <p style={{ fontWeight: 700, margin: '14px 0 8px' }}>{T('pick_services')}</p>
+      <ServicePicker services={services} selected={lines.map((l) => l.svc)} onToggle={toggleService} />
 
       <p className="lbl" style={{ fontWeight: 700, margin: '18px 0 8px' }}>
         {T('which_depts')}<b style={{ color: 'var(--red)' }}> *</b> <span className="mut sm">{T('click_order')}</span>
@@ -111,45 +126,29 @@ export default function Intake() {
         {DEPTS.map((d) => {
           const i = divs.indexOf(d);
           return (
-            <button key={d} aria-pressed={i >= 0} onClick={() => toggle(d)}>
+            <button key={d} aria-pressed={i >= 0} type="button" onClick={() => toggleDept(d)}>
               {i >= 0 && <em>{i + 1}</em>}{deptName(lang, d)}
             </button>
           );
         })}
       </div>
-      {divs.map((d, i) => {
-        const up = (k) => (e) => setPick({ ...pick, [d]: { ...pick[d], [k]: e.target.value } });
-        return (
-          <div className="dj" key={d}>
-            <b>{i + 1}. {deptName(lang, d)}</b>
-            <label className="f">{T('what_to_do')}<b style={{ color: 'var(--red)' }}> *</b>
-              <textarea rows={2} value={pick[d]?.title || ''} onChange={up('title')} placeholder={T('what_to_do_ph')} />
-              {services.some((s) => s.dept === d) && (
-                <span className="sug">
-                  {services.filter((s) => s.dept === d).map((s) => (
-                    <button type="button" key={s.id} onClick={() => {
-                      const cur = pick[d]?.title.trim();
-                      const add = svcName(lang, s);
-                      setPick({ ...pick, [d]: { ...pick[d], title: cur ? `${cur}, ${add.toLowerCase()}` : add } });
-                    }}>+ {svcName(lang, s)}</button>
-                  ))}
-                </span>
-              )}
-            </label>
-            <div className="dj2">
-              <label className="f">{T('price_net')} <span className="sm">({T('optional')})</span>
-                <input type="number" min="0" step="10" value={pick[d]?.price || ''} onChange={up('price')} inputMode="decimal" />
-              </label>
-              <label className="f">{T('tech')}
-                <select value={pick[d]?.tech || ''} onChange={up('tech')}>
-                  <option value="">{T('any_tech')}</option>
-                  {techs.filter((t) => t.dept === d).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-                </select>
-              </label>
+      {divs.map((d, i) => (
+        <div className="dj" key={d}>
+          <b>{i + 1}. {deptName(lang, d)}</b>
+          {lines.filter((l) => l.dept === d).map((l) => (
+            <div className="ln" key={l.key}>
+              <input type="text" className="lt" value={l.title} onChange={up(l.key, 'title')} placeholder={T('what_to_do_ph')} aria-label={T('what_to_do')} />
+              <input type="number" min="0" step="10" value={l.price} onChange={up(l.key, 'price')} inputMode="decimal" placeholder={T('price_net')} aria-label={T('price_net')} />
+              <select value={l.tech} onChange={up(l.key, 'tech')} aria-label={T('tech')}>
+                <option value="">{T('any_tech')}</option>
+                {techs.filter((t) => t.dept === d).map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+              </select>
+              <button type="button" className="btn line" aria-label={T('del')} onClick={() => apply(lines.filter((x) => x.key !== l.key))}>×</button>
             </div>
-          </div>
-        );
-      })}
+          ))}
+          <button type="button" className="btn sm line" style={{ justifySelf: 'start' }} onClick={() => apply([...lines, own(d)])}>+ {T('own_job')}</button>
+        </div>
+      ))}
 
       <p style={{ fontWeight: 700, margin: '20px 0 4px' }}>
         {T('parts_to_order')} <span className="mut sm">({T('optional')})</span>
@@ -180,10 +179,9 @@ export default function Intake() {
         .divs em{position:absolute;top:6px;left:8px;font:700 14px/1 var(--font-body),sans-serif;font-style:normal;background:#fff;color:var(--red);border-radius:50%;width:22px;height:22px;display:grid;place-items:center}
         .dj{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
         .dj>b{font:700 20px/1 var(--font-head),sans-serif}
-        .dj2{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+        .ln{display:grid;grid-template-columns:minmax(0,1fr) 130px 180px 46px;gap:8px}
+        @media(max-width:700px){.ln{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 46px;padding-bottom:8px}.ln .lt{grid-column:1/-1}}
         .po{display:grid;grid-template-columns:minmax(0,1fr) 80px 46px;gap:8px;margin-bottom:8px}
-        .sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
-        .sug button{border:1.5px solid var(--line);background:var(--soft);border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600;color:var(--ink)}
       `}</style>
     </div>
   );

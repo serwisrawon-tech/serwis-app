@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import { sb } from '@/lib/supabase';
 import { useMe, logout } from '@/components/Me';
 import { Plate } from '@/components/ui';
-import { deptName, minutesText } from '@/lib/i18n';
-import { jobReady, elapsedMin } from '@/lib/work';
+import { deptName, jobTitle, minutesText } from '@/lib/i18n';
+import { jobReady, workedMin } from '@/lib/work';
 
 export default function TechJobs() {
   const { me, T } = useMe();
@@ -16,7 +16,7 @@ export default function TechJobs() {
   const load = useCallback(async () => {
     const { data: mine } = await sb()
       .from('jobs')
-      .select('id, status, position, dept, assignee, started_at, car_id, title, cars!inner(make, model, color, plate, closed_at)')
+      .select('id, status, position, dept, assignee, started_at, waiting_since, waited_min, car_id, title, services(name_pl, name_ru, name_uz), cars!inner(make, model, color, plate, closed_at)')
       .eq('dept', me.dept)
       .neq('status', 'done')
       .is('cars.closed_at', null);
@@ -24,9 +24,10 @@ export default function TechJobs() {
     const { data: all } = carIds.length
       ? await sb().from('jobs').select('id, car_id, position, dept, status').in('car_id', carIds)
       : { data: [] };
+    const { data: parts } = carIds.length ? await sb().rpc('tech_parts', { p_cars: carIds }) : { data: [] };
     const rows = (mine || [])
       .filter((j) => !j.assignee || j.assignee === me.id)
-      .map((j) => ({ ...j, ready: jobReady(j, (all || []).filter((x) => x.car_id === j.car_id)) }))
+      .map((j) => ({ ...j, ready: jobReady(j, (all || []).filter((x) => x.car_id === j.car_id)), parts: (parts || []).filter((x) => x.car_id === j.car_id) }))
       .sort((a, b) => (a.status === 'work' ? 0 : 1) - (b.status === 'work' ? 0 : 1) || (b.ready ? 1 : 0) - (a.ready ? 1 : 0));
     setList(rows);
   }, [me]);
@@ -53,9 +54,14 @@ export default function TechJobs() {
           <Link key={j.id} href={`/t/job/${j.id}`} className={`jc ${j.ready ? '' : 'wait'}`}>
             <span className="row"><b>{j.cars.make} {j.cars.model}</b><Plate plate={j.cars.plate} /></span>
             {j.status === 'work'
-              ? <span className="pill red">{T('st_work')} · {minutesText('uz', elapsedMin(j.started_at))}</span>
+              ? <span className="pill red">{j.waiting_since ? T('st_wait') : `${T('st_work')} · ${minutesText('uz', workedMin(j))}`}</span>
               : <span className="pill blk">{T('st_new')}</span>}
-            <span className="job">{j.title}</span>
+            <span className="job">{jobTitle('uz', j)}</span>
+            {j.parts.length > 0 && (
+              <span className={`sm ${j.parts.every((x) => ['arrived', 'installed'].includes(x.status)) ? 'okp' : 'mut'}`} style={{ gridColumn: '1/-1' }}>
+                {T('parts')}: {j.parts.filter((x) => ['arrived', 'installed'].includes(x.status)).length}/{j.parts.length} {T('arrived_of')}
+              </span>
+            )}
             {!j.ready && <span className="mut sm" style={{ gridColumn: '1/-1' }}>{T('waiting_other')}</span>}
           </Link>
         ))}

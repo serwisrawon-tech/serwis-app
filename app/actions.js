@@ -32,7 +32,7 @@ async function makeUser({ name, username, password, role, dept }) {
     await admin.auth.admin.deleteUser(created.data.user.id);
     return { error: ins.error.message };
   }
-  return { ok: true };
+  return { ok: true, id: created.data.user.id };
 }
 
 // first start: create the owner account (only while nobody exists yet)

@@ -53,4 +53,220 @@ alter type part_status add value if not exists 'needed' before 'ordered';
 grant usage on schema public to anon, authenticated, service_role;
 grant all on all tables in schema public to anon, authenticated, service_role;
 grant all on all sequences in schema public to anon, authenticated, service_role;
-grant execute on all functions in schema public to anon, authenticated, service_role;
+grant execute on all functions in schema public to authenticated, service_role;
+
+-- Service catalog, parts visible to technicians, "waiting for parts", worker shares and payouts.
+-- Run once in Supabase: SQL Editor > New query > paste > Run. Safe to run again.
+
+-- ---------- waiting for parts ----------
+alter table jobs add column if not exists waiting_since timestamptz;
+alter table jobs add column if not exists waited_min int not null default 0;
+
+create or replace function tech_wait(p_job uuid, p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare j jobs;
+begin
+  select * into j from jobs where id = p_job for update;
+  if j.id is null or my_dept() is null or j.assignee is distinct from auth.uid() then raise exception 'not_your_job'; end if;
+  if j.status <> 'work' then raise exception 'not_in_work'; end if;
+  if p_on and j.waiting_since is null then
+    update jobs set waiting_since = now() where id = p_job;
+  elsif not p_on and j.waiting_since is not null then
+    update jobs set waited_min = waited_min + floor(extract(epoch from now() - j.waiting_since) / 60)::int,
+      waiting_since = null where id = p_job;
+  end if;
+end $$;
+
+-- ---------- parts for technicians: names and statuses, never prices or suppliers ----------
+create or replace function tech_parts(p_cars uuid[])
+returns table (id uuid, car_id uuid, name text, qty numeric, status part_status, mine boolean, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.car_id, p.name, p.qty, p.status, coalesce(p.added_by = auth.uid(), false), p.created_at
+  from car_parts p
+  where p.car_id = any (p_cars) and (is_staff() or tech_can_see_car(p.car_id))
+  order by p.created_at
+$$;
+
+-- p_items: [{"name": "...", "qty": 1}, ...]
+create or replace function tech_request_parts(p_job uuid, p_items jsonb) returns int
+language plpgsql security definer set search_path = public as $$
+declare j jobs; n int;
+begin
+  select * into j from jobs where id = p_job;
+  if j.id is null or my_dept() is null or j.dept is distinct from my_dept() then raise exception 'not_your_job'; end if;
+  if exists (select 1 from cars where id = j.car_id and closed_at is not null) then raise exception 'car_closed'; end if;
+  insert into car_parts (car_id, job_id, name, qty, status, added_by)
+  select j.car_id, j.id, left(trim(x ->> 'name'), 200), greatest(1, coalesce((x ->> 'qty')::numeric, 1)), 'needed', auth.uid()
+  from jsonb_array_elements(p_items) x
+  where trim(coalesce(x ->> 'name', '')) <> '';
+  get diagnostics n = row_count;
+  if n = 0 then raise exception 'no_parts'; end if;
+  return n;
+end $$;
+
+-- ---------- worker shares (owner only) ----------
+create table if not exists worker_shares (
+  user_id uuid primary key references profiles on delete cascade,
+  pct numeric(5, 2) not null check (pct between 0 and 100),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists payouts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles,
+  period_from timestamptz not null,
+  period_to timestamptz not null,
+  amount numeric(10, 2) not null,
+  jobs_count int not null,
+  paid_at timestamptz not null default now(),
+  paid_by uuid references profiles
+);
+
+-- the share is remembered per finished job, so a later change of % never rewrites the past.
+-- pct is null while the owner has not set a share for this person yet
+create table if not exists job_shares (
+  job_id uuid primary key references jobs on delete cascade,
+  user_id uuid not null references profiles,
+  pct numeric(5, 2),
+  amount numeric(10, 2),
+  payout_id uuid references payouts
+);
+create index if not exists job_shares_user_idx on job_shares (user_id, payout_id);
+
+alter table worker_shares enable row level security;
+alter table payouts enable row level security;
+alter table job_shares enable row level security;
+drop policy if exists worker_shares_owner on worker_shares;
+create policy worker_shares_owner on worker_shares for select using (my_role() = 'owner');
+drop policy if exists payouts_owner on payouts;
+create policy payouts_owner on payouts for select using (my_role() = 'owner');
+drop policy if exists job_shares_owner on job_shares;
+create policy job_shares_owner on job_shares for select using (my_role() = 'owner');
+
+create or replace function jobs_remember_share() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.status = 'done' and old.status <> 'done' and new.assignee is not null then
+    insert into job_shares (job_id, user_id, pct)
+    values (new.id, new.assignee, (select pct from worker_shares where user_id = new.assignee))
+    on conflict (job_id) do nothing;
+  end if;
+  return new;
+end $$;
+drop trigger if exists jobs_share on jobs;
+create trigger jobs_share after update on jobs for each row execute function jobs_remember_share();
+
+-- jobs finished before this update
+insert into job_shares (job_id, user_id)
+select id, assignee from jobs where status = 'done' and assignee is not null
+on conflict (job_id) do nothing;
+
+create or replace function set_worker_share(p_user uuid, p_pct numeric) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if my_role() is distinct from 'owner' then raise exception 'forbidden'; end if;
+  if p_pct is null or p_pct < 0 or p_pct > 100 then raise exception 'bad_pct'; end if;
+  insert into worker_shares (user_id, pct) values (p_user, p_pct)
+  on conflict (user_id) do update set pct = excluded.pct, updated_at = now();
+  -- first time only: jobs finished while no share was set
+  update job_shares set pct = p_pct where user_id = p_user and pct is null and payout_id is null;
+end $$;
+
+-- marks everything unpaid from cars handed over in the period as paid; returns the amount
+create or replace function pay_worker(p_user uuid, p_from timestamptz, p_to timestamptz) returns numeric
+language plpgsql security definer set search_path = public as $$
+declare pid uuid; s numeric; n int;
+begin
+  if my_role() is distinct from 'owner' then raise exception 'forbidden'; end if;
+  insert into payouts (user_id, period_from, period_to, amount, jobs_count, paid_by)
+  values (p_user, p_from, p_to, 0, 0, auth.uid()) returning id into pid;
+  update job_shares js set payout_id = pid, amount = round(coalesce(jp.price_net, 0) * js.pct / 100, 2)
+  from jobs j join cars c on c.id = j.car_id left join job_prices jp on jp.job_id = j.id
+  where j.id = js.job_id and js.user_id = p_user and js.payout_id is null and js.pct is not null
+    and c.closed_at >= p_from and c.closed_at < p_to;
+  select coalesce(sum(amount), 0), count(*) into s, n from job_shares where payout_id = pid;
+  if n = 0 then raise exception 'nothing_to_pay'; end if;
+  update payouts set amount = s, jobs_count = n where id = pid;
+  return s;
+end $$;
+
+-- ---------- technician actions: also refuse blocked or signed-out people ----------
+create or replace function tech_accept(p_job uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare j jobs;
+begin
+  select * into j from jobs where id = p_job for update;
+  if j.id is null or my_dept() is null or j.dept is distinct from my_dept() then raise exception 'not_your_job'; end if;
+  if j.status <> 'new' then raise exception 'already_started'; end if;
+  if j.assignee is not null and j.assignee <> auth.uid() then raise exception 'assigned_to_other'; end if;
+  if not job_is_ready(p_job) then raise exception 'previous_division_not_done'; end if;
+  update jobs set status = 'work', assignee = auth.uid(), started_at = now() where id = p_job;
+end $$;
+
+create or replace function tech_finish(p_job uuid, p_minutes int, p_parts uuid[] default '{}') returns void
+language plpgsql security definer set search_path = public as $$
+declare j jobs;
+begin
+  select * into j from jobs where id = p_job for update;
+  if j.id is null or my_dept() is null or j.assignee is distinct from auth.uid() then raise exception 'not_your_job'; end if;
+  if j.status <> 'work' then raise exception 'not_in_work'; end if;
+  update jobs set status = 'done', finished_at = now(), waiting_since = null,
+    minutes = greatest(1, coalesce(p_minutes, ceil(extract(epoch from now() - j.started_at) / 60)::int - j.waited_min))
+  where id = p_job;
+end $$;
+
+create or replace function tech_report_issue(p_job uuid, p_note text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare j jobs; new_id uuid;
+begin
+  select * into j from jobs where id = p_job;
+  if j.id is null or my_dept() is null or j.dept is distinct from my_dept() then raise exception 'not_your_job'; end if;
+  insert into issues (car_id, job_id, note, reported_by)
+  values (j.car_id, j.id, nullif(trim(p_note), ''), auth.uid())
+  returning id into new_id;
+  return new_id;
+end $$;
+
+-- ---------- catalog of common services (names only, no prices) ----------
+insert into services (name_pl, name_ru, name_uz, dept, sort)
+select v.pl, v.ru, v.uz, v.d::dept, v.s from (values
+  ('Diagnostyka ogólna', 'Общая диагностика', 'Umumiy diagnostika', 'mech', 0),
+  ('Diagnostyka zawieszenia', 'Диагностика подвески', 'Podveska diagnostikasi', 'mech', 0),
+  ('Wymiana tarcz hamulcowych', 'Замена тормозных дисков', 'Tormoz disklarini almashtirish', 'mech', 2),
+  ('Wymiana płynu hamulcowego', 'Замена тормозной жидкости', 'Tormoz suyuqligini almashtirish', 'mech', 2),
+  ('Wymiana łańcucha rozrządu', 'Замена цепи ГРМ', 'Motor zanjirini (GRM) almashtirish', 'mech', 6),
+  ('Wymiana paska rozrządu', 'Замена ремня ГРМ', 'GRM remenini almashtirish', 'mech', 6),
+  ('Wymiana skrzyni biegów', 'Замена коробки передач', 'Uzatmalar qutisini almashtirish', 'mech', 6),
+  ('Wymiana oleju w skrzyni biegów', 'Замена масла в коробке', 'Karobka moyini almashtirish', 'mech', 6),
+  ('Remont silnika', 'Ремонт двигателя', 'Dvigatelni ta’mirlash', 'mech', 6),
+  ('Wymiana uszczelki pod głowicą', 'Замена прокладки ГБЦ', 'Golovka prokladkasini almashtirish', 'mech', 7),
+  ('Wymiana amortyzatorów', 'Замена амортизаторов', 'Amortizatorlarni almashtirish', 'mech', 7),
+  ('Wymiana wahaczy', 'Замена рычагов подвески', 'Podveska richaglarini almashtirish', 'mech', 7),
+  ('Wymiana łożyska koła', 'Замена ступичного подшипника', 'G‘ildirak podshipnigini almashtirish', 'mech', 7),
+  ('Wymiana świec zapłonowych', 'Замена свечей зажигания', 'Svechalarni almashtirish', 'mech', 8),
+  ('Wymiana pompy wody', 'Замена помпы', 'Suv nasosini almashtirish', 'mech', 8),
+  ('Wymiana chłodnicy', 'Замена радиатора', 'Radiatorni almashtirish', 'mech', 8),
+  ('Naprawa układu wydechowego', 'Ремонт выхлопной системы', 'Glushitelni ta’mirlash', 'mech', 9),
+  ('Wymiana opon', 'Замена шин', 'Shinalarni almashtirish', 'mech', 9),
+  ('Naprawa zderzaka', 'Ремонт бампера', 'Bamperni ta’mirlash', 'body', 10),
+  ('Wymiana błotnika', 'Замена крыла', 'Qanotni almashtirish', 'body', 12),
+  ('Wymiana drzwi', 'Замена двери', 'Eshikni almashtirish', 'body', 12),
+  ('Wymiana maski', 'Замена капота', 'Kapotni almashtirish', 'body', 12),
+  ('Wymiana lampy', 'Замена фары', 'Farani almashtirish', 'body', 13),
+  ('Lakierowanie całego auta', 'Полная покраска авто', 'Mashinani to‘liq bo‘yash', 'paint', 20),
+  ('Usuwanie rys', 'Удаление царапин', 'Tirnalishlarni yo‘qotish', 'paint', 23),
+  ('Wymiana alternatora', 'Замена генератора', 'Generatorni almashtirish', 'elec', 33),
+  ('Wymiana rozrusznika', 'Замена стартера', 'Starterni almashtirish', 'elec', 33),
+  ('Wymiana żarówek', 'Замена лампочек', 'Lampochkalarni almashtirish', 'elec', 34),
+  ('Serwis klimatyzacji', 'Обслуживание кондиционера', 'Konditsionerga xizmat ko‘rsatish', 'elec', 34),
+  ('Naprawa instalacji elektrycznej', 'Ремонт проводки', 'Elektr simlarini ta’mirlash', 'elec', 35)
+) as v (pl, ru, uz, d, s)
+where not exists (select 1 from services s where s.name_pl = v.pl);
+
+-- ---------- access ----------
+grant select on worker_shares, payouts, job_shares to authenticated;
+grant all on worker_shares, payouts, job_shares to service_role;
+revoke execute on function tech_wait, tech_parts, tech_request_parts, set_worker_share, pay_worker,
+  tech_accept, tech_finish, tech_report_issue, close_car, car_totals, set_my_lang from public, anon;
+grant execute on function tech_wait, tech_parts, tech_request_parts, set_worker_share, pay_worker,
+  tech_accept, tech_finish, tech_report_issue, close_car, car_totals, set_my_lang to authenticated, service_role;

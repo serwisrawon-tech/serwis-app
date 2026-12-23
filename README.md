@@ -12,7 +12,7 @@ Stack: Next.js 15, Supabase (Postgres, Auth, Storage), hosted on Vercel.
 
 ### 1. Supabase
 1. supabase.com → **New project**. Region: **Central EU (Frankfurt)**. Save the database password somewhere safe.
-2. **SQL Editor** → New query → paste `supabase/migrations/0001_init.sql` → **Run**. Then do the same, in order, for `0002_optional_plate.sql` `0003_custom_jobs.sql` and `0004_parts_to_order.sql`. Together they create the tables, security rules, photo storage and a list of job suggestions.
+2. **SQL Editor** → New query → paste `supabase/migrations/0001_init.sql` → **Run**. Then do the same, in order, for `0002_optional_plate.sql` `0003_custom_jobs.sql`, `0004_parts_to_order.sql` and `0005_parts_wait_payouts.sql`. Together they create the tables, security rules, photo storage and a list of job suggestions.
 3. **Authentication → Sign In / Providers → Email**: turn **off** "Confirm email" (people get logins from the owner, nobody signs up alone). Also turn off **Allow new users to sign up**.
 4. **Project Settings → API**: copy the **Project URL**, the **anon / publishable** key and the **service_role / secret** key.
 
@@ -27,7 +27,8 @@ Stack: Next.js 15, Supabase (Postgres, Auth, Storage), hosted on Vercel.
 ### 3. First start
 1. Open the site: it shows **Pierwsze uruchomienie**. Create the owner account (login + password).
 2. Log in → **Ludzie**: add the manager and each technician with a login, a 6-digit PIN and a division.
-3. **Szablony prac**: edit the list of common jobs that appear as suggestions at intake (no prices: every job and part is priced by hand on the car).
+3. **Katalog usług**: edit the list of services picked at intake (no prices: every job and part is priced by hand on the car).
+4. **Ludzie**: set each technician's share (% of the net labour price). **Wypłaty** then calculates what to pay per week or month.
 4. Technicians open the site on their phones, log in once, and add it to the home screen (Share → Add to Home Screen) so it opens like an app.
 
 ## Running locally

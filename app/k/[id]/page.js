@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { sb } from '@/lib/supabase';
 import { totals, zl, gross } from '@/lib/money';
-import { locale } from '@/lib/i18n';
+import { locale, jobTitle } from '@/lib/i18n';
 
 // What the client sees: work done, parts fitted and sale prices with VAT.
 // Purchase prices, suppliers and margins are never loaded into this page.
@@ -32,7 +32,7 @@ export default function ClientView() {
     (async () => {
       const [car, jobs, parts] = await Promise.all([
         sb().from('cars').select('id, make, model, plate, vin, mileage, complaint, car_clients(name)').eq('id', id).maybeSingle(),
-        sb().from('jobs').select('id, title, position, job_prices(price_net, vat_rate)').eq('car_id', id).order('position'),
+        sb().from('jobs').select('id, title, position, services(name_pl, name_ru, name_uz), job_prices(price_net, vat_rate)').eq('car_id', id).order('position'),
         sb().from('car_parts').select('id, name, qty, sell_net, vat_rate').eq('car_id', id).order('created_at'),
       ]);
       setD({ car: car.data, jobs: jobs.data || [], parts: parts.data || [] });
@@ -82,7 +82,7 @@ export default function ClientView() {
           {jobs.map((j, i) => (
             <tr key={j.id}>
               <td className="n">{i + 1}</td>
-              <td style={{ whiteSpace: 'pre-line' }}>{j.title}</td>
+              <td style={{ whiteSpace: 'pre-line' }}>{jobTitle(lang, j)}</td>
               <td className="r">{money(gross(j.job_prices?.price_net, j.job_prices?.vat_rate ?? 23))}</td>
             </tr>
           ))}

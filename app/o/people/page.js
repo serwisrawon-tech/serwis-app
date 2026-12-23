@@ -9,7 +9,8 @@ import { createPerson, setPassword, setActive } from '../../actions';
 export default function People() {
   const { me, lang, T } = useMe();
   const [list, setList] = useState([]);
-  const [f, setF] = useState({ name: '', username: '', password: '', role: 'tech', dept: 'mech' });
+  const [f, setF] = useState({ name: '', username: '', password: '', role: 'tech', dept: 'mech', share: '' });
+  const [shares, setShares] = useState({});
   const [pins, setPins] = useState({});
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -17,6 +18,8 @@ export default function People() {
   const load = useCallback(async () => {
     const { data } = await sb().from('profiles').select('*').order('role').order('full_name');
     setList(data || []);
+    const s = await sb().from('worker_shares').select('user_id, pct');
+    setShares(Object.fromEntries((s.data || []).map((x) => [x.user_id, Number(x.pct)])));
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -27,14 +30,21 @@ export default function People() {
     setMsg('');
     const r = await fn();
     setBusy(false);
-    if (r?.error) return setMsg(r.error);
+    if (r?.error) return setMsg(r.error.message || r.error);
     toast(T('saved'));
     after?.();
     load();
   }
 
+  const setShare = (id, pct) => sb().rpc('set_worker_share', { p_user: id, p_pct: pct });
+  const addPerson = async () => {
+    const r = await createPerson(f);
+    if (r?.ok && f.role === 'tech' && f.share !== '') return setShare(r.id, Number(f.share));
+    return r;
+  };
+
   return (
-    <div style={{ maxWidth: 960 }}>
+    <div style={{ maxWidth: 1060 }}>
       <h1>{T('people_title')}</h1>
       <p className="mut">{T('pin_hint')}</p>
 
@@ -55,16 +65,22 @@ export default function People() {
             </select>
           </label>
         )}
+        {f.role === 'tech' && (
+          <label className="f">{T('share')}
+            <input type="number" min="0" max="100" step="1" value={f.share} onChange={(e) => setF({ ...f, share: e.target.value })} />
+          </label>
+        )}
       </div>
       {msg && <p className="err">{msg}</p>}
       <button className="btn red" style={{ marginTop: 12 }} disabled={busy}
-        onClick={() => run(() => createPerson(f), () => setF({ name: '', username: '', password: '', role: 'tech', dept: f.dept }))}>
+        onClick={() => run(addPerson, () => setF({ name: '', username: '', password: '', role: 'tech', dept: f.dept, share: '' }))}>
         {T('create_user')}
       </button>
 
       <h2 className="h2">{T('nav_people')}</h2>
+      <p className="mut" style={{ maxWidth: 700 }}>{T('share_hint')}</p>
       <table className="tb stack">
-        <thead><tr><th>{T('name')}</th><th>{T('username')}</th><th>{T('role')}</th><th>{T('dept')}</th><th>{T('new_pin')}</th><th></th></tr></thead>
+        <thead><tr><th>{T('name')}</th><th>{T('username')}</th><th>{T('role')}</th><th>{T('dept')}</th><th>{T('share')}</th><th>{T('new_pin')}</th><th></th></tr></thead>
         <tbody>
           {list.map((p) => (
             <tr key={p.id} style={p.active ? undefined : { opacity: 0.5 }}>
@@ -72,6 +88,11 @@ export default function People() {
               <td data-l={T('username')}>{p.username}</td>
               <td data-l={T('role')}>{T('role_' + p.role)}</td>
               <td data-l={T('dept')}>{p.dept ? deptName(lang, p.dept) : '—'}</td>
+              <td data-l={T('share')}>{p.role === 'tech' ? (
+                <input type="number" min="0" max="100" step="1" key={shares[p.id] ?? 'none'} defaultValue={shares[p.id] ?? ''} placeholder="—" aria-label={`${T('share')}: ${p.full_name}`}
+                  style={{ maxWidth: 80, borderColor: shares[p.id] === undefined ? 'var(--red)' : undefined }}
+                  onBlur={(e) => e.target.value !== '' && Number(e.target.value) !== shares[p.id] && run(() => setShare(p.id, Number(e.target.value)))} />
+              ) : '—'}</td>
               <td data-l={T('new_pin')}>
                 <div className="row" style={{ flexWrap: 'nowrap' }}>
                   <input type="text" style={{ maxWidth: 120 }} value={pins[p.id] || ''} onChange={(e) => setPins({ ...pins, [p.id]: e.target.value })} aria-label={T('new_pin')} />

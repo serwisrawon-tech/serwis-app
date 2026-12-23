@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { sb } from '@/lib/supabase';
 import { useMe } from '@/components/Me';
 import { Plate, PhotoGrid, PhotoPicker, Route, toast } from '@/components/ui';
-import { DEPTS, deptName, minutesText, locale } from '@/lib/i18n';
-import { carStatus, route, byPos, elapsedMin } from '@/lib/work';
+import ServicePicker from '@/components/ServicePicker';
+import { DEPTS, deptName, svcName, jobTitle, minutesText, locale } from '@/lib/i18n';
+import { carStatus, route, byPos, workedMin } from '@/lib/work';
 import { totals, zl, gross } from '@/lib/money';
 import { uploadAll, signedUrls } from '@/lib/photos';
 
@@ -17,6 +18,8 @@ export default function CarPage() {
   const { me, lang, T } = useMe();
   const [d, setD] = useState(null);
   const [techs, setTechs] = useState([]);
+  const [services, setServices] = useState([]);
+  const [picking, setPicking] = useState(null); // ids of services ticked in the catalog, null = closed
   const [nj, setNj] = useState({ dept: 'mech', title: '', price: '', tech: '' });
   const blankPart = { name: '', supplier: '', buy: '', sell: '', vat: 23, qty: 1 };
   const [np, setNp] = useState(blankPart);
@@ -27,8 +30,8 @@ export default function CarPage() {
   const load = useCallback(async () => {
     const [car, jobs, parts, issues, photos] = await Promise.all([
       sb().from('cars').select('*, car_clients(name, phone)').eq('id', id).maybeSingle(),
-      sb().from('jobs').select('*, job_prices(price_net, vat_rate), profiles(full_name)').eq('car_id', id),
-      sb().from('car_parts').select('*').eq('car_id', id).order('created_at'),
+      sb().from('jobs').select('*, services(name_pl, name_ru, name_uz), job_prices(price_net, vat_rate), profiles!jobs_assignee_fkey(full_name)').eq('car_id', id),
+      sb().from('car_parts').select('*, by:profiles!car_parts_added_by_fkey(full_name, role)').eq('car_id', id).order('created_at'),
       sb().from('issues').select('*, reporter:profiles!issues_reported_by_fkey(full_name)').eq('car_id', id).order('created_at'),
       sb().from('photos').select('*').eq('car_id', id).order('created_at'),
     ]);
@@ -39,6 +42,7 @@ export default function CarPage() {
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     sb().from('profiles').select('id, full_name, dept').eq('role', 'tech').eq('active', true).order('full_name').then(({ data }) => setTechs(data || []));
+    sb().from('services').select('id, name_pl, name_ru, name_uz, dept').eq('active', true).order('sort').order('name_pl').then(({ data }) => setServices(data || []));
   }, []);
 
   if (!d) return <p className="mut">{T('loading')}</p>;
@@ -47,6 +51,7 @@ export default function CarPage() {
   const st = carStatus(car, jobs, issues);
   const tt = totals(jobs, parts);
   const noPrice = parts.filter((p) => !(Number(p.sell_net) > 0));
+  const asked = parts.filter((p) => p.status === 'needed' && p.by?.role === 'tech');
   const closed = !!car.closed_at;
   const when = (x) => new Date(x).toLocaleString(locale(lang), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const KIND = { in: T('received'), before: T('job_work'), issue: T('issue_badge'), after: T('job_done') };
@@ -76,6 +81,15 @@ export default function CarPage() {
       if (r.error) return r;
       if (Number(nj.price) > 0) await sb().from('job_prices').upsert({ job_id: r.data.id, price_net: Number(nj.price), vat_rate: 23 });
       setNj({ ...nj, title: '', price: '', tech: '' });
+      return r;
+    });
+  };
+  const addPicked = () => {
+    const top = Math.max(0, ...jobs.map((j) => j.position));
+    act(async () => {
+      const r = await sb().from('jobs').insert(services.filter((s) => picking.includes(s.id))
+        .map((s, i) => ({ car_id: car.id, service_id: s.id, title: svcName(lang, s), dept: s.dept, position: top + i + 1 })));
+      if (!r.error) setPicking(null);
       return r;
     });
   };
@@ -154,15 +168,15 @@ export default function CarPage() {
 
         <div>
           <h3 className="h3">{T('jobs')}</h3>
-          <table className="tb stack">
+          <div className="scroll"><table className="tb stack jt">
             <thead><tr><th>{T('service')}</th><th>{T('dept')}</th><th>{T('tech')}</th><th>{T('status')}</th><th>{T('time')}</th><th>{T('price_net')}</th><th>{T('vat')}</th><th></th></tr></thead>
             <tbody>
               {jobs.map((j) => (
                 <tr key={j.id}>
                   <td data-l={T('service')}>
-                    {closed ? j.title : (
-                      <textarea rows={1} defaultValue={j.title || ''} aria-label={T('what_to_do')} style={{ minWidth: 180, minHeight: 38, padding: '6px 8px' }}
-                        onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== (j.title || '') && act(() => sb().from('jobs').update({ title: e.target.value.trim() }).eq('id', j.id))} />
+                    {closed ? jobTitle(lang, j) : (
+                      <textarea rows={(jobTitle(lang, j).length > 22 ? 2 : 1)} key={jobTitle(lang, j)} defaultValue={jobTitle(lang, j)} aria-label={T('what_to_do')} style={{ minWidth: 180, minHeight: 38, padding: '6px 8px' }}
+                        onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== jobTitle(lang, j) && act(() => sb().from('jobs').update({ title: e.target.value.trim(), service_id: null }).eq('id', j.id))} />
                     )}
                   </td>
                   <td data-l={T('dept')}>{deptName(lang, j.dept)}</td>
@@ -174,8 +188,8 @@ export default function CarPage() {
                       </select>
                     ) : j.profiles?.full_name || '—'}
                   </td>
-                  <td data-l={T('status')}>{T('job_' + j.status)}</td>
-                  <td data-l={T('time')}>{j.status === 'done' ? minutesText(lang, j.minutes) : j.status === 'work' ? minutesText(lang, elapsedMin(j.started_at)) : ''}</td>
+                  <td data-l={T('status')}>{j.status === 'work' && j.waiting_since ? <span className="pill red">{T('job_wait')}</span> : T('job_' + j.status)}</td>
+                  <td data-l={T('time')}>{j.status === 'done' ? minutesText(lang, j.minutes) : j.status === 'work' ? minutesText(lang, workedMin(j)) : ''}</td>
                   <td data-l={T('price_net')}>
                     <input type="number" min="0" step="10" defaultValue={j.job_prices?.price_net ?? 0} disabled={closed}
                       onBlur={(e) => Number(e.target.value) !== Number(j.job_prices?.price_net ?? 0) && setPrice(j, e.target.value, j.job_prices?.vat_rate ?? 23)} />
@@ -189,7 +203,16 @@ export default function CarPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
+          {!closed && (picking ? (
+            <div style={{ margin: '10px 0' }}>
+              <ServicePicker services={services} selected={picking} onToggle={(s) => setPicking(picking.includes(s.id) ? picking.filter((x) => x !== s.id) : [...picking, s.id])} />
+              <div className="row" style={{ marginTop: 8 }}>
+                <button className="btn red" disabled={busy || !picking.length} onClick={addPicked}>{T('add_picked')} ({picking.length})</button>
+                <button className="btn line" onClick={() => setPicking(null)}>{T('cancel')}</button>
+              </div>
+            </div>
+          ) : <button className="btn red" style={{ marginTop: 10 }} onClick={() => setPicking([])}>+ {T('from_catalog')}</button>)}
           {!closed && (
             <div className="addr">
               <select aria-label={T('dept')} value={nj.dept} onChange={(e) => setNj({ ...nj, dept: e.target.value, tech: '' })}>
@@ -206,13 +229,16 @@ export default function CarPage() {
           )}
 
           <h3 className="h3">{T('parts')}</h3>
+          {!closed && asked.length > 0 && (
+            <div className="iss open"><b>{T('tech_requests')}</b><p style={{ margin: '2px 0 0' }}>{asked.map((p) => `${p.name} × ${Number(p.qty)} (${p.by.full_name})`).join(', ')}</p></div>
+          )}
           <div className="scroll">
-            <table className="tb" style={{ minWidth: 760 }}>
+            <table className="tb pt" style={{ minWidth: 900 }}>
               <thead><tr><th>{T('part')}</th><th>{T('supplier')}</th><th>{T('qty')}</th><th>{T('buy_net')}</th><th>{T('vat')}</th><th>{T('buy_gross')}</th><th>{T('sell_net')}</th><th>{T('status')}</th><th></th></tr></thead>
               <tbody>
                 {parts.map((p) => (
                   <tr key={p.id}>
-                    <td>{p.name}</td>
+                    <td>{p.name}{p.by?.role === 'tech' && <><br /><span className="mut sm">{T('requested_by')}: {p.by.full_name}</span></>}</td>
                     <td><input type="text" defaultValue={p.supplier || ''} disabled={closed} aria-label={T('supplier')} onBlur={(e) => e.target.value.trim() !== (p.supplier || '') && updPart(p, { supplier: e.target.value.trim() || null })} /></td>
                     <td><input type="number" min="0" step="1" defaultValue={p.qty} disabled={closed} style={{ maxWidth: 70 }} onBlur={(e) => Number(e.target.value) !== Number(p.qty) && updPart(p, { qty: Number(e.target.value) || 1 })} /></td>
                     <td><input type="number" min="0" step="1" defaultValue={p.buy_net} disabled={closed} style={Number(p.buy_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.buy_net) && updPart(p, { buy_net: Number(e.target.value) || 0 })} /></td>
@@ -255,7 +281,7 @@ export default function CarPage() {
             <div><span>{T('vat_total')}</span><b>{zl(tt.vat)}</b></div>
             <div className="big"><span>{T('gross')}</span><b>{zl(tt.gross)}</b></div>
             <div><span>{T('parts_cost')}</span><b>{zl(tt.cost)}</b></div>
-            <div className="pr"><span>{T('profit')}</span><b>{zl(tt.profit)}</b></div>
+            <div className="pr"><span>{T('profit_before')}</span><b>{zl(tt.profit)}</b></div>
           </div>
 
           {!closed && noPrice.length > 0 && (
@@ -275,8 +301,13 @@ export default function CarPage() {
       </div>
 
       <style>{`
-        .cg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:28px;margin-top:6px}
-        @media(max-width:900px){.cg{grid-template-columns:minmax(0,1fr)}}
+        .cg{display:grid;grid-template-columns:270px minmax(0,1fr);gap:28px;margin-top:6px}
+        .jt textarea{field-sizing:content}
+        @media(max-width:1000px){.cg{grid-template-columns:minmax(0,1fr)}}
+        .jt td select,.pt td select{min-width:76px}
+        .jt td:nth-child(3) select,.pt td:nth-child(8) select{min-width:128px;max-width:none}
+        .jt td input,.pt td input[type=number]{min-width:78px}
+        .pt td:first-child{min-width:120px}
         .dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0}
         .dl dt{color:var(--mut);font-size:14px}
         .dl dd{margin:0;font-weight:600;overflow-wrap:anywhere}

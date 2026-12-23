@@ -27,6 +27,12 @@ export default function TechLayout({ children }) {
         .stepper{display:flex;align-items:center;gap:10px;margin-bottom:16px}
         .stepper b{flex:1;text-align:center;font:700 26px/1 var(--font-head),sans-serif}
         .stepper button{width:64px;height:56px;border-radius:12px;border:2px solid var(--line);background:var(--card);font-size:24px;font-weight:700}
+        .okp{color:#0a7a33;font-weight:700}
+        .pl{list-style:none;margin:0 0 16px;padding:0;display:grid;gap:8px}
+        .pl li{display:flex;justify-content:space-between;align-items:center;gap:10px;border:2px solid var(--line);border-radius:12px;padding:10px 12px}
+        .pl span{font-size:14px;font-weight:700;text-align:end;color:var(--mut)}
+        .pl .needed span{color:var(--red)}
+        .pl .arrived{border-color:#0a7a33}.pl .arrived span,.pl .installed span{color:#0a7a33}
         .lbl{font-weight:700;margin:6px 0 8px}
       `}</style>
     </MeProvider>
