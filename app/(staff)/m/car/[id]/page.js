@@ -82,9 +82,8 @@ export default function CarPage() {
     act(() => sb().from('job_prices').upsert({ job_id: j.id, price_net: Number(price_net) || 0, vat_rate: Number(vat_rate) }));
   const addJob = () => {
     if (!nj.title.trim()) return toast(T('need_job_text'));
-    const pos = Math.max(0, ...jobs.map((j) => j.position)) + 1;
     act(async () => {
-      const r = await sb().from('jobs').insert({ car_id: car.id, title: nj.title.trim(), dept: nj.dept, position: pos, assignee: nj.tech || null }).select('id').single();
+      const r = await sb().from('jobs').insert({ car_id: car.id, title: nj.title.trim(), dept: nj.dept, assignee: nj.tech || null }).select('id').single();
       if (r.error) return r;
       if (Number(nj.price) > 0) await sb().from('job_prices').upsert({ job_id: r.data.id, price_net: Number(nj.price), vat_rate: 23 });
       setNj({ ...nj, title: '', price: '', tech: '' });
@@ -92,10 +91,9 @@ export default function CarPage() {
     });
   };
   const addPicked = () => {
-    const top = Math.max(0, ...jobs.map((j) => j.position));
     act(async () => {
       const r = await sb().from('jobs').insert(services.filter((s) => picking.includes(s.id))
-        .map((s, i) => ({ car_id: car.id, service_id: s.id, title: svcName(lang, s), dept: s.dept, position: top + i + 1 })));
+        .map((s) => ({ car_id: car.id, service_id: s.id, title: svcName(lang, s), dept: s.dept })));
       if (!r.error) setPicking(null);
       return r;
     });

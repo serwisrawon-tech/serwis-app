@@ -57,6 +57,7 @@ export default function Board() {
                     <span className="row"><Plate plate={c.plate} />{s === 'issue' && <span className="pill red">{T('issue_badge')}</span>}</span>
                     <b>{c.make} {c.model}</b>
                     {c.car_clients?.name && <span className="mut sm">{c.car_clients.name}</span>}
+                    {s !== 'wait' && c.jobs.some((j) => j.status === 'work' && j.waiting_since) && <span className="pill out">{T('st_wait')}</span>}
                     {!c.closed_at && c.car_parts.some((x) => x.status === 'needed') && (
                       <span className="pill blk">{T('parts_todo')}: {c.car_parts.filter((x) => x.status === 'needed').length}</span>
                     )}
