@@ -9,5 +9,5 @@ export default {
     NEXT_PUBLIC_SUPABASE_URL: clean(process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL),
     NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY,
   },
-  experimental: { serverActions: { bodySizeLimit: '2mb' } },
+  experimental: { staleTimes: { dynamic: 300, static: 3600 }, serverActions: { bodySizeLimit: '2mb' } },
 };

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { sb, toEmail } from '@/lib/supabase';
+import { saveMe, forgetMe, homeOf } from '@/lib/session';
 
 export default function Login() {
   const router = useRouter();
@@ -14,11 +15,15 @@ export default function Login() {
     e.preventDefault();
     setBusy(true);
     setErr('');
-    const { error } = await sb().auth.signInWithPassword({ email: toEmail(user), password: pass });
-    setBusy(false);
-    if (error) return setErr('Zły login lub hasło · Login yoki parol noto‘g‘ri');
-    router.replace('/');
-    router.refresh();
+    const { data, error } = await sb().auth.signInWithPassword({ email: toEmail(user), password: pass });
+    if (error) {
+      setBusy(false);
+      return setErr('Zły login lub hasło · Login yoki parol noto‘g‘ri');
+    }
+    forgetMe();
+    const { data: me } = await sb().from('profiles').select('*').eq('id', data.user.id).maybeSingle();
+    if (me?.active) saveMe(me);
+    router.replace(me ? homeOf(me.role) : '/');
   }
 
   return (

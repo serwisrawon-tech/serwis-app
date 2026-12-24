@@ -1,26 +1,30 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { sb } from '@/lib/supabase';
+import { useStored } from '@/lib/cache';
 import { useMe } from '@/components/Me';
 import { toast } from '@/components/ui';
 import { DEPTS, deptName } from '@/lib/i18n';
-import { createPerson, setPassword, setActive } from '../../actions';
+import { createPerson, setPassword, setActive } from '@/app/actions';
 
 export default function People() {
   const { me, lang, T } = useMe();
-  const [list, setList] = useState([]);
+  const [list, setList] = useStored('people', []);
   const [f, setF] = useState({ name: '', username: '', password: '', role: 'tech', dept: 'mech', share: '' });
-  const [shares, setShares] = useState({});
+  const [shares, setShares] = useStored('shares', {});
   const [pins, setPins] = useState({});
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const { data } = await sb().from('profiles').select('*').order('role').order('full_name');
-    setList(data || []);
-    const s = await sb().from('worker_shares').select('user_id, pct');
-    setShares(Object.fromEntries((s.data || []).map((x) => [x.user_id, Number(x.pct)])));
-  }, []);
+    const [p, s] = await Promise.all([
+      sb().from('profiles').select('*').order('role').order('full_name'),
+      sb().from('worker_shares').select('user_id, pct'),
+    ]);
+    if (p.error || s.error) return console.error(p.error || s.error);
+    setShares(Object.fromEntries(s.data.map((x) => [x.user_id, Number(x.pct)])));
+    setList(p.data);
+  }, [setList, setShares]);
   useEffect(() => { load(); }, [load]);
 
   if (me.role !== 'owner') return <p>403</p>;

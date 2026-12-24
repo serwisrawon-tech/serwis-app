@@ -6,19 +6,21 @@ import { useMe } from '@/components/Me';
 import { PhotoPicker, toast } from '@/components/ui';
 import ServicePicker from '@/components/ServicePicker';
 import { DEPTS, deptName, svcName } from '@/lib/i18n';
+import { useStored } from '@/lib/cache';
+import { fetchServices, fetchTechs } from '@/lib/data';
 import { uploadAll } from '@/lib/photos';
 
 // plate, color, mileage, complaint and photos are optional
 const REQUIRED = ['make', 'model', 'vin', 'client', 'phone'];
 
 export default function Intake() {
-  const { lang, T } = useMe();
+  const { me, lang, T } = useMe();
   const router = useRouter();
   const [f, setF] = useState({ make: '', model: '', color: '', plate: '', vin: '', mileage: '', client: '', phone: '', complaint: '' });
   const [divs, setDivs] = useState([]);
   const [lines, setLines] = useState([]); // one line = one job: { key, dept, svc, title, price, tech }
-  const [services, setServices] = useState([]);
-  const [techs, setTechs] = useState([]);
+  const [services, setServices] = useStored('services', []);
+  const [techs, setTechs] = useStored('techs', []);
   const [files, setFiles] = useState([]);
   const [err, setErr] = useState('');
   const [miss, setMiss] = useState([]);
@@ -26,8 +28,8 @@ export default function Intake() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    sb().from('services').select('id, name_pl, name_ru, name_uz, dept').eq('active', true).order('sort').order('name_pl').then(({ data }) => setServices(data || []));
-    sb().from('profiles').select('id, full_name, dept').eq('role', 'tech').eq('active', true).order('full_name').then(({ data }) => setTechs(data || []));
+    fetchServices().then(setServices).catch(console.error);
+    fetchTechs().then(setTechs).catch(console.error);
   }, []);
 
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -55,7 +57,7 @@ export default function Intake() {
     setErr('');
     setBusy(true);
     try {
-      const { data: { user } } = await sb().auth.getUser();
+      const user = me;
       const { data: car, error } = await sb().from('cars').insert({
         make: f.make.trim(), model: f.model.trim(), color: f.color.trim() || null,
         plate: f.plate.trim().toUpperCase() || null, vin: f.vin.trim().toUpperCase(),

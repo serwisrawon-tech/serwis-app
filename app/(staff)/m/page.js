@@ -1,28 +1,21 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { sb } from '@/lib/supabase';
+import { useStored } from '@/lib/cache';
+import { fetchBoard } from '@/lib/data';
 import { useMe } from '@/components/Me';
 import { Plate, Route } from '@/components/ui';
 import { DEPTS, deptName, locale } from '@/lib/i18n';
-import { carStatus, route, startOfDay } from '@/lib/work';
+import { route } from '@/lib/work';
 
 const COLS = ['new', 'work', 'wait', 'issue', 'ready', 'out'];
 
 export default function Board() {
   const { lang, T } = useMe();
-  const [cars, setCars] = useState(null);
+  const [cars, setCars] = useStored('board');
   const [filt, setFilt] = useState('all');
 
-  const load = useCallback(async () => {
-    const since = startOfDay().toISOString();
-    const { data } = await sb()
-      .from('cars')
-      .select('id, make, model, plate, created_at, closed_at, car_clients(name), jobs(id, dept, position, status, assignee, waiting_since), issues(id, status), car_parts(id, status)')
-      .or(`closed_at.is.null,closed_at.gte.${since}`)
-      .order('created_at', { ascending: false });
-    setCars((data || []).map((c) => ({ ...c, st: carStatus(c, c.jobs, c.issues) })));
-  }, []);
+  const load = useCallback(() => fetchBoard().then(setCars).catch(console.error), [setCars]);
 
   useEffect(() => {
     load();

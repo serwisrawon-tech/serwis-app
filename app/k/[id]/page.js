@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { sb } from '@/lib/supabase';
+import { useStored } from '@/lib/cache';
 import { totals, zl, gross } from '@/lib/money';
 import { locale, jobTitle } from '@/lib/i18n';
 
@@ -26,7 +27,7 @@ const TXT = {
 export default function ClientView() {
   const { id } = useParams();
   const [lang, setLang] = useState('pl');
-  const [d, setD] = useState(null);
+  const [d, setD] = useStored(`client:${id}`);
 
   useEffect(() => {
     (async () => {
@@ -37,7 +38,7 @@ export default function ClientView() {
       ]);
       setD({ car: car.data, jobs: jobs.data || [], parts: parts.data || [] });
     })();
-  }, [id]);
+  }, [id, setD]);
 
   const L = TXT[lang];
   if (!d) return <p className="loading">…</p>;

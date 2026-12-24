@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { sb } from '@/lib/supabase';
+import { useStored } from '@/lib/cache';
 import { useMe } from '@/components/Me';
 import { toast } from '@/components/ui';
 import { deptName, jobTitle, locale } from '@/lib/i18n';
@@ -28,13 +29,13 @@ const COLS = 'job_id, user_id, pct, amount, payout_id, jobs!inner(title, service
 export default function Payouts() {
   const { me, lang, T } = useMe();
   const [range, setRange] = useState(() => preset('this_week').map(iso));
-  const [d, setD] = useState(null);
   const [open, setOpen] = useState(null);
   const [ask, setAsk] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
   const [from, to] = range;
+  const [d, setD] = useStored(`pay:${from}:${to}`);
   const valid = from && to && from <= to;
 
   const load = useCallback(async () => {
@@ -53,7 +54,7 @@ export default function Payouts() {
     setErr('');
     const [people, shares, unpaid, paid, history] = res.map((r) => r.data);
     setD({ a: new Date(a), b: new Date(b), people, shares: Object.fromEntries(shares.map((s) => [s.user_id, Number(s.pct)])), unpaid, paid, history });
-  }, [from, to, valid]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [from, to, valid, setD]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (me.role === 'owner') load(); }, [load, me.role]);
 
   if (me.role !== 'owner') return <p>403</p>;

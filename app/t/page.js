@@ -1,8 +1,9 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { sb } from '@/lib/supabase';
+import { useStored } from '@/lib/cache';
 import { useMe, logout } from '@/components/Me';
 import { Plate } from '@/components/ui';
 import { deptName, jobTitle, minutesText } from '@/lib/i18n';
@@ -11,26 +12,27 @@ import { jobReady, workedMin } from '@/lib/work';
 export default function TechJobs() {
   const { me, T } = useMe();
   const router = useRouter();
-  const [list, setList] = useState(null);
+  const [list, setList] = useStored('tjobs');
 
   const load = useCallback(async () => {
-    const { data: mine } = await sb()
+    const { data: mine, error } = await sb()
       .from('jobs')
       .select('id, status, position, dept, assignee, started_at, waiting_since, waited_min, car_id, title, services(name_pl, name_ru, name_uz), cars!inner(make, model, color, plate, closed_at)')
       .eq('dept', me.dept)
       .neq('status', 'done')
       .is('cars.closed_at', null);
+    if (error) return console.error(error);
     const carIds = [...new Set((mine || []).map((j) => j.car_id))];
-    const { data: all } = carIds.length
-      ? await sb().from('jobs').select('id, car_id, position, dept, status').in('car_id', carIds)
-      : { data: [] };
-    const { data: parts } = carIds.length ? await sb().rpc('tech_parts', { p_cars: carIds }) : { data: [] };
+    const [{ data: all }, { data: parts }] = carIds.length ? await Promise.all([
+      sb().from('jobs').select('id, car_id, position, dept, status').in('car_id', carIds),
+      sb().rpc('tech_parts', { p_cars: carIds }),
+    ]) : [{ data: [] }, { data: [] }];
     const rows = (mine || [])
       .filter((j) => !j.assignee || j.assignee === me.id)
       .map((j) => ({ ...j, ready: jobReady(j, (all || []).filter((x) => x.car_id === j.car_id)), parts: (parts || []).filter((x) => x.car_id === j.car_id) }))
       .sort((a, b) => (a.status === 'work' ? 0 : 1) - (b.status === 'work' ? 0 : 1) || (b.ready ? 1 : 0) - (a.ready ? 1 : 0));
     setList(rows);
-  }, [me]);
+  }, [me, setList]);
 
   useEffect(() => {
     load();

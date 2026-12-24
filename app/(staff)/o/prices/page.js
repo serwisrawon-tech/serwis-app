@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { sb } from '@/lib/supabase';
+import { useStored } from '@/lib/cache';
 import { useMe } from '@/components/Me';
 import { toast } from '@/components/ui';
 import { DEPTS, deptName } from '@/lib/i18n';
@@ -11,13 +12,13 @@ const blank = { name_pl: '', name_ru: '', name_uz: '', dept: 'mech' };
 
 export default function Templates() {
   const { lang, T } = useMe();
-  const [list, setList] = useState([]);
+  const [list, setList] = useStored('catalog', []);
   const [n, setN] = useState(blank);
 
   const load = useCallback(async () => {
     const { data } = await sb().from('services').select('*').order('dept').order('sort').order('name_pl');
     setList(data || []);
-  }, []);
+  }, [setList]);
   useEffect(() => { load(); }, [load]);
 
   const save = async (q) => {
@@ -35,7 +36,7 @@ export default function Templates() {
     setN({ ...blank, dept: n.dept });
   };
   const txt = (s, k) => (
-    <input type="text" defaultValue={s[k]} aria-label={T(k)} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== s[k] && upd(s, k, e.target.value.trim())} />
+    <input type="text" key={s[k]} defaultValue={s[k]} aria-label={T(k)} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== s[k] && upd(s, k, e.target.value.trim())} />
   );
 
   return (

@@ -1,39 +1,20 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { sb } from '@/lib/supabase';
+import { useStored } from '@/lib/cache';
+import { fetchReport, RANGES } from '@/lib/data';
 import { useMe } from '@/components/Me';
 import { Plate } from '@/components/ui';
 import { DEPTS, deptName, minutesText, locale } from '@/lib/i18n';
 import { totals, zl, shareAmount } from '@/lib/money';
-import { startOfDay } from '@/lib/work';
-
-const RANGES = { today: 1, week: 7, month: 30 };
 
 export default function Reports() {
   const { me, lang, T } = useMe();
   const isOwner = me.role === 'owner';
   const [range, setRange] = useState('today');
-  const [d, setD] = useState(null);
+  const [d, setD] = useStored(`report:${range}`);
 
-  useEffect(() => {
-    (async () => {
-      setD(null);
-      const days = RANGES[range];
-      const since = startOfDay();
-      since.setDate(since.getDate() - (days - 1));
-      const iso = since.toISOString();
-      const [closed, received, done, working, techs] = await Promise.all([
-        sb().from('cars').select('id, make, model, plate, closed_at, pay_method, paid_gross, jobs(dept, job_prices(price_net, vat_rate), job_shares(pct, amount)), car_parts(sell_net, buy_net, qty, vat_rate)')
-          .gte('closed_at', iso).order('closed_at', { ascending: false }),
-        sb().from('cars').select('id', { count: 'exact', head: true }).gte('created_at', iso),
-        sb().from('jobs').select('id, assignee, minutes').eq('status', 'done').gte('finished_at', iso),
-        sb().from('jobs').select('assignee, waiting_since').eq('status', 'work'),
-        sb().from('profiles').select('id, full_name, dept, active').eq('role', 'tech').order('full_name'),
-      ]);
-      setD({ days, since, closed: closed.data || [], received: received.count || 0, done: done.data || [], working: working.data || [], techs: (techs.data || []).filter((x) => x.active) });
-    })();
-  }, [range]);
+  useEffect(() => { fetchReport(range).then(setD).catch(console.error); }, [range, setD]);
 
   const head = (
     <div className="row" style={{ justifyContent: 'space-between', marginBottom: 14 }}>

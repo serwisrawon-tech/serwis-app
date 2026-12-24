@@ -1,12 +1,18 @@
 'use client';
+import { useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { preloadStaff } from '@/lib/data';
 import { MeProvider, useMe, logout } from '@/components/Me';
 
 function Bar() {
   const { me, lang, setLang, T } = useMe();
   const path = usePathname();
   const router = useRouter();
+  useEffect(() => {
+    const t = setTimeout(preloadStaff, 600);
+    return () => clearTimeout(t);
+  }, []);
   const links = [
     ['/m', T('nav_board')],
     ['/m/new', T('nav_new')],

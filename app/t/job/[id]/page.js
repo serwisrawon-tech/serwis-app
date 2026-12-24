@@ -7,7 +7,8 @@ import { useMe } from '@/components/Me';
 import { Plate, Sheet, PhotoPicker, PhotoGrid, toast } from '@/components/ui';
 import { deptName, jobTitle, minutesText } from '@/lib/i18n';
 import { jobReady, workedMin, byPos } from '@/lib/work';
-import { uploadAll, signedUrls } from '@/lib/photos';
+import { useStored } from '@/lib/cache';
+import { uploadAll, signedUrls, knownUrls } from '@/lib/photos';
 
 const KIND = { in: 'Qabul', before: 'Oldin', issue: 'Muammo', after: 'Keyin' };
 
@@ -15,29 +16,32 @@ export default function TechJob() {
   const { id } = useParams();
   const { me, T } = useMe();
   const router = useRouter();
-  const [d, setD] = useState(null);
+  const [d, setD] = useStored(`tjob:${id}`);
   const [sheet, setSheet] = useState(null);
   const [files, setFiles] = useState([]);
   const [note, setNote] = useState('');
   const [mins, setMins] = useState(30);
   const [busy, setBusy] = useState(false);
-  const [parts, setParts] = useState([]);
+  const [parts, setParts] = useStored(`tparts:${id}`, []);
   const [want, setWant] = useState([{ name: '', qty: 1 }]);
 
   const load = useCallback(async () => {
-    const { data: job } = await sb()
+    const { data: job, error } = await sb()
       .from('jobs')
       .select('id, status, position, dept, assignee, started_at, waiting_since, waited_min, car_id, title, services(name_pl, name_ru, name_uz), cars(id, make, model, color, plate, complaint)')
       .eq('id', id)
       .maybeSingle();
+    if (error) return console.error(error);
     if (!job) return router.replace('/t');
     const [{ data: carJobs }, { data: photos }] = await Promise.all([
       sb().from('jobs').select('id, position, dept, status, title').eq('car_id', job.car_id),
       sb().from('photos').select('id, kind, path, created_at').eq('car_id', job.car_id).order('created_at'),
     ]);
-    const urls = await signedUrls(sb(), (photos || []).map((p) => p.path));
-    setD({ job, carJobs: (carJobs || []).sort(byPos), photos: photos || [], urls });
-  }, [id, router]);
+    const next = { job, carJobs: (carJobs || []).sort(byPos), photos: photos || [] };
+    const paths = next.photos.map((p) => p.path);
+    setD({ ...next, urls: knownUrls(paths) }); // the page does not wait for photo links
+    if (paths.length) setD({ ...next, urls: await signedUrls(sb(), paths) });
+  }, [id, router, setD]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -47,7 +51,7 @@ export default function TechJob() {
     if (!carId) return;
     const { data } = await sb().rpc('tech_parts', { p_cars: [carId] });
     if (data) setParts(data);
-  }, [carId]);
+  }, [carId, setParts]);
   useEffect(() => {
     loadParts();
     const i = setInterval(loadParts, 15000);

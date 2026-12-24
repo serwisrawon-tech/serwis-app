@@ -9,16 +9,18 @@ import ServicePicker from '@/components/ServicePicker';
 import { DEPTS, deptName, svcName, jobTitle, minutesText, locale } from '@/lib/i18n';
 import { carStatus, route, byPos, workedMin } from '@/lib/work';
 import { totals, zl, gross } from '@/lib/money';
-import { uploadAll, signedUrls } from '@/lib/photos';
+import { useStored } from '@/lib/cache';
+import { fetchServices, fetchTechs } from '@/lib/data';
+import { uploadAll, signedUrls, knownUrls } from '@/lib/photos';
 
 const VATS = [23, 8, 5, 0];
 
 export default function CarPage() {
   const { id } = useParams();
   const { me, lang, T } = useMe();
-  const [d, setD] = useState(null);
-  const [techs, setTechs] = useState([]);
-  const [services, setServices] = useState([]);
+  const [d, setD] = useStored(`car:${id}`);
+  const [techs, setTechs] = useStored('techs', []);
+  const [services, setServices] = useStored('services', []);
   const [picking, setPicking] = useState(null); // ids of services ticked in the catalog, null = closed
   const [nj, setNj] = useState({ dept: 'mech', title: '', price: '', tech: '' });
   const blankPart = { name: '', supplier: '', buy: '', sell: '', vat: 23, qty: 1 };
@@ -35,14 +37,19 @@ export default function CarPage() {
       sb().from('issues').select('*, reporter:profiles!issues_reported_by_fkey(full_name)').eq('car_id', id).order('created_at'),
       sb().from('photos').select('*').eq('car_id', id).order('created_at'),
     ]);
-    const urls = await signedUrls(sb(), (photos.data || []).map((p) => p.path));
-    setD({ car: car.data, jobs: (jobs.data || []).sort(byPos), parts: parts.data || [], issues: issues.data || [], photos: photos.data || [], urls });
-  }, [id]);
+    const bad = [car, jobs, parts, issues, photos].find((r) => r.error);
+    if (bad) return console.error(bad.error);
+    const next = { car: car.data, jobs: jobs.data.sort(byPos), parts: parts.data, issues: issues.data, photos: photos.data, urls: {} };
+    // the page does not wait for photo links
+    if (!photos.data.length) return setD(next);
+    setD({ ...next, urls: knownUrls(photos.data.map((x) => x.path)) });
+    setD({ ...next, urls: await signedUrls(sb(), photos.data.map((x) => x.path)) });
+  }, [id, setD]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    sb().from('profiles').select('id, full_name, dept').eq('role', 'tech').eq('active', true).order('full_name').then(({ data }) => setTechs(data || []));
-    sb().from('services').select('id, name_pl, name_ru, name_uz, dept').eq('active', true).order('sort').order('name_pl').then(({ data }) => setServices(data || []));
+    fetchServices().then(setServices).catch(console.error);
+    fetchTechs().then(setTechs).catch(console.error);
   }, []);
 
   if (!d) return <p className="mut">{T('loading')}</p>;
@@ -191,7 +198,7 @@ export default function CarPage() {
                   <td data-l={T('status')}>{j.status === 'work' && j.waiting_since ? <span className="pill red">{T('job_wait')}</span> : T('job_' + j.status)}</td>
                   <td data-l={T('time')}>{j.status === 'done' ? minutesText(lang, j.minutes) : j.status === 'work' ? minutesText(lang, workedMin(j)) : ''}</td>
                   <td data-l={T('price_net')}>
-                    <input type="number" min="0" step="10" defaultValue={j.job_prices?.price_net ?? 0} disabled={closed}
+                    <input type="number" min="0" step="10" key={j.job_prices?.price_net ?? 0} defaultValue={j.job_prices?.price_net ?? 0} disabled={closed}
                       onBlur={(e) => Number(e.target.value) !== Number(j.job_prices?.price_net ?? 0) && setPrice(j, e.target.value, j.job_prices?.vat_rate ?? 23)} />
                   </td>
                   <td data-l={T('vat')}>
@@ -239,16 +246,16 @@ export default function CarPage() {
                 {parts.map((p) => (
                   <tr key={p.id}>
                     <td>{p.name}{p.by?.role === 'tech' && <><br /><span className="mut sm">{T('requested_by')}: {p.by.full_name}</span></>}</td>
-                    <td><input type="text" defaultValue={p.supplier || ''} disabled={closed} aria-label={T('supplier')} onBlur={(e) => e.target.value.trim() !== (p.supplier || '') && updPart(p, { supplier: e.target.value.trim() || null })} /></td>
-                    <td><input type="number" min="0" step="1" defaultValue={p.qty} disabled={closed} style={{ maxWidth: 70 }} onBlur={(e) => Number(e.target.value) !== Number(p.qty) && updPart(p, { qty: Number(e.target.value) || 1 })} /></td>
-                    <td><input type="number" min="0" step="1" defaultValue={p.buy_net} disabled={closed} style={Number(p.buy_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.buy_net) && updPart(p, { buy_net: Number(e.target.value) || 0 })} /></td>
+                    <td><input type="text" key={p.supplier} defaultValue={p.supplier || ''} disabled={closed} aria-label={T('supplier')} onBlur={(e) => e.target.value.trim() !== (p.supplier || '') && updPart(p, { supplier: e.target.value.trim() || null })} /></td>
+                    <td><input type="number" min="0" step="1" key={p.qty} defaultValue={p.qty} disabled={closed} style={{ maxWidth: 70 }} onBlur={(e) => Number(e.target.value) !== Number(p.qty) && updPart(p, { qty: Number(e.target.value) || 1 })} /></td>
+                    <td><input type="number" min="0" step="1" key={p.buy_net} defaultValue={p.buy_net} disabled={closed} style={Number(p.buy_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.buy_net) && updPart(p, { buy_net: Number(e.target.value) || 0 })} /></td>
                     <td>
                       <select value={Number(p.vat_rate)} disabled={closed} onChange={(e) => updPart(p, { vat_rate: Number(e.target.value) })}>
                         {VATS.map((v) => <option key={v} value={v}>{v}%</option>)}
                       </select>
                     </td>
                     <td>{zl(gross(p.buy_net, p.vat_rate) * p.qty)}</td>
-                    <td><input type="number" min="0" step="1" defaultValue={p.sell_net} disabled={closed} style={Number(p.sell_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.sell_net) && updPart(p, { sell_net: Number(e.target.value) || 0 })} /></td>
+                    <td><input type="number" min="0" step="1" key={p.sell_net} defaultValue={p.sell_net} disabled={closed} style={Number(p.sell_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.sell_net) && updPart(p, { sell_net: Number(e.target.value) || 0 })} /></td>
                     <td>
                       <select value={p.status} disabled={closed} onChange={(e) => updPart(p, { status: e.target.value })}>
                         {['needed', 'ordered', 'arrived', 'installed'].map((s) => <option key={s} value={s}>{T('part_' + s)}</option>)}
