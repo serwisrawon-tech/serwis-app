@@ -19,7 +19,7 @@ async function makeUser({ name, username, password, role, dept }) {
   if (!u || !name) return { error: 'Podaj imię i login.' };
   if (String(password || '').length < 6) return { error: 'PIN lub hasło musi mieć co najmniej 6 znaków.' };
   const created = await admin.auth.admin.createUser({ email: `${u}@${DOMAIN}`, password, email_confirm: true });
-  if (created.error) return { error: created.error.message.includes('already') ? 'Taki login już istnieje.' : created.error.message };
+  if (created.error) return { error: /already|exists|registered|duplicate/i.test(created.error.message) ? 'Taki login już istnieje.' : created.error.message };
   const ins = await admin.from('profiles').insert({
     id: created.data.user.id,
     full_name: name.trim(),
