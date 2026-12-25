@@ -20,7 +20,6 @@ export default function TechJob() {
   const [sheet, setSheet] = useState(null);
   const [files, setFiles] = useState([]);
   const [note, setNote] = useState('');
-  const [mins, setMins] = useState(30);
   const [busy, setBusy] = useState(false);
   const [parts, setParts] = useStored(`tparts:${id}`, []);
   const [want, setWant] = useState([{ name: '', qty: 1 }]);
@@ -68,7 +67,6 @@ export default function TechJob() {
 
   const open = (s) => {
     setFiles([]); setNote(''); setWant([{ name: '', qty: 1 }]);
-    if (s === 'done') setMins(Math.max(5, Math.round(workedMin(job) / 5) * 5));
     setSheet(s);
   };
 
@@ -112,7 +110,7 @@ export default function TechJob() {
 
   const finish = () => run(async () => {
     await uploadAll(sb(), files, { carId: car.id, jobId: job.id, kind: 'after' });
-    const r = await sb().rpc('tech_finish', { p_job: job.id, p_minutes: mins });
+    const r = await sb().rpc('tech_finish', { p_job: job.id, p_minutes: null });
     if (r.error) throw r.error;
   }, T('finished'), () => router.replace('/t'));
 
@@ -210,11 +208,8 @@ export default function TechJob() {
           <p className="mut" style={{ marginTop: -6 }}>{T('photo_after')}</p>
           <PhotoPicker files={files} setFiles={setFiles} label={T('take_photo')} />
           <p className="lbl">{T('time_spent')}</p>
-          <div className="stepper">
-            <button onClick={() => setMins(Math.max(5, mins - 15))} aria-label="-15">−</button>
-            <b>{minutesText('uz', mins)}</b>
-            <button onClick={() => setMins(mins + 15)} aria-label="+15">+</button>
-          </div>
+          <div className="stepper"><b>{minutesText('uz', workedMin(job))}</b></div>
+          <p className="mut" style={{ marginTop: -8 }}>{T('time_auto')}</p>
           <button className="btn big red" disabled={busy} onClick={finish}>{busy ? T('saving') : T('confirm')}</button>
         </Sheet>
       )}
