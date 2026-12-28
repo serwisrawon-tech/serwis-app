@@ -349,3 +349,5 @@ begin
 end $$;
 
 grant execute on function tech_finish(uuid, int, uuid[]) to authenticated;
+
+-- Tyre division: run 0008_tires_step1.sql, then 0009_tires_step2.sql (Postgres needs them as two separate runs).

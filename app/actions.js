@@ -1,5 +1,6 @@
 'use server';
 import { serverClient, adminClient } from '@/lib/supabase-server';
+import { DEPTS } from '@/lib/i18n';
 
 const DOMAIN = 'serwis.app';
 const clean = (u) => String(u || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
@@ -50,7 +51,7 @@ export async function createOwner(_prev, form) {
 export async function createPerson(data) {
   await requireOwner();
   if (!['owner', 'manager', 'tech'].includes(data.role)) return { error: 'role' };
-  if (data.role === 'tech' && !['mech', 'body', 'paint', 'elec'].includes(data.dept)) return { error: 'Wybierz dział.' };
+  if (data.role === 'tech' && !DEPTS.includes(data.dept)) return { error: 'Wybierz dział.' };
   return makeUser(data);
 }
 
