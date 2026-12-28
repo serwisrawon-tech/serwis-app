@@ -73,6 +73,37 @@ export async function setActive(userId, active) {
   return { ok: true };
 }
 
+// change someone's name and/or login; the login is also their sign-in address
+export async function renamePerson(userId, { name, username }) {
+  await requireOwner();
+  const admin = adminClient();
+  const { data: cur } = await admin.from('profiles').select('full_name, username').eq('id', userId).maybeSingle();
+  if (!cur) return { error: 'Nie ma takiej osoby.' };
+  const patch = {};
+  if (name !== undefined) {
+    if (!String(name).trim()) return { error: 'Podaj imię.' };
+    patch.full_name = String(name).trim();
+  }
+  if (username !== undefined) {
+    const u = clean(username);
+    if (!u) return { error: 'Login: tylko litery, cyfry, kropka, myślnik.' };
+    if (u !== cur.username) {
+      const { count } = await admin.from('profiles').select('id', { count: 'exact', head: true }).eq('username', u);
+      if (count) return { error: 'Taki login już istnieje.' };
+      const e = await admin.auth.admin.updateUserById(userId, { email: `${u}@${DOMAIN}`, email_confirm: true });
+      if (e.error) return { error: /already|exists|registered|duplicate/i.test(e.error.message) ? 'Taki login już istnieje.' : e.error.message };
+      patch.username = u;
+    }
+  }
+  if (!Object.keys(patch).length) return { ok: true };
+  const r = await admin.from('profiles').update(patch).eq('id', userId);
+  if (r.error) {
+    if (patch.username) await admin.auth.admin.updateUserById(userId, { email: `${cur.username}@${DOMAIN}`, email_confirm: true });
+    return { error: /duplicate|unique/i.test(r.error.message) ? 'Taki login już istnieje.' : r.error.message };
+  }
+  return { ok: true, username: patch.username };
+}
+
 export async function updatePerson(userId, { name, dept }) {
   await requireOwner();
   const r = await adminClient().from('profiles').update({ full_name: name, dept: dept || null }).eq('id', userId);

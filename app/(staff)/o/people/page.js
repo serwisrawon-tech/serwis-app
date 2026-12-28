@@ -5,7 +5,7 @@ import { useStored } from '@/lib/cache';
 import { useMe } from '@/components/Me';
 import { toast } from '@/components/ui';
 import { DEPTS, deptName } from '@/lib/i18n';
-import { createPerson, setPassword, setActive } from '@/app/actions';
+import { createPerson, setPassword, setActive, renamePerson } from '@/app/actions';
 
 export default function People() {
   const { me, lang, T } = useMe();
@@ -34,7 +34,7 @@ export default function People() {
     setMsg('');
     const r = await fn();
     setBusy(false);
-    if (r?.error) return setMsg(r.error.message || r.error);
+    if (r?.error) { setMsg(r.error.message || r.error); return load(); }
     toast(T('saved'));
     after?.();
     load();
@@ -88,8 +88,16 @@ export default function People() {
         <tbody>
           {list.map((p) => (
             <tr key={p.id} style={p.active ? undefined : { opacity: 0.5 }}>
-              <td data-l={T('name')}><b>{p.full_name}</b>{!p.active && <> <span className="pill out">{T('blocked')}</span></>}</td>
-              <td data-l={T('username')}>{p.username}</td>
+              <td data-l={T('name')}>
+                <input type="text" key={'n' + p.full_name} defaultValue={p.full_name} aria-label={`${T('name')}: ${p.full_name}`}
+                  onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== p.full_name ? run(() => renamePerson(p.id, { name: e.target.value })) : (e.target.value = p.full_name)} />
+                {!p.active && <> <span className="pill out">{T('blocked')}</span></>}
+              </td>
+              <td data-l={T('username')}>
+                <input type="text" autoCapitalize="none" autoComplete="off" spellCheck={false} key={'u' + p.username} defaultValue={p.username} aria-label={`${T('username')}: ${p.full_name}`}
+                  style={{ maxWidth: 140 }}
+                  onBlur={(e) => e.target.value.trim() && e.target.value.trim().toLowerCase() !== p.username ? run(() => renamePerson(p.id, { username: e.target.value }), () => toast(T('login_changed'))) : (e.target.value = p.username)} />
+              </td>
               <td data-l={T('role')}>{T('role_' + p.role)}</td>
               <td data-l={T('dept')}>{p.dept ? deptName(lang, p.dept) : '—'}</td>
               <td data-l={T('share')}>{p.role === 'tech' ? (
