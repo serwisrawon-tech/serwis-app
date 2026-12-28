@@ -535,3 +535,10 @@ grant select, insert, update, delete on expenses to authenticated;
 grant all on car_payments, worker_adjustments, expenses to service_role;
 revoke execute on function add_car_payment, delete_car_payment, worker_balances, pay_worker_amount, delete_payout from public, anon;
 grant execute on function add_car_payment, delete_car_payment, worker_balances, pay_worker_amount, delete_payout, close_car to authenticated, service_role;
+
+-- Blacharka and Lakiernia are one division now: "Blacharka i lakiernia" (code 'body').
+-- Moves technicians, jobs (also on cars already in the workshop) and catalog services from 'paint' to 'body'.
+-- Run once in Supabase: SQL Editor > New query > paste > Run. Safe to run again.
+update profiles set dept = 'body' where dept = 'paint';
+update services set dept = 'body' where dept = 'paint';
+update jobs set dept = 'body' where dept = 'paint';
