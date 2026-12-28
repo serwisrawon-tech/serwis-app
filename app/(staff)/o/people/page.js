@@ -98,8 +98,16 @@ export default function People() {
                   style={{ maxWidth: 140 }}
                   onBlur={(e) => e.target.value.trim() && e.target.value.trim().toLowerCase() !== p.username ? run(() => renamePerson(p.id, { username: e.target.value }), () => toast(T('login_changed'))) : (e.target.value = p.username)} />
               </td>
-              <td data-l={T('role')}>{T('role_' + p.role)}</td>
-              <td data-l={T('dept')}>{p.dept ? deptName(lang, p.dept) : '—'}</td>
+              <td data-l={T('role')}>{p.id === me.id ? T('role_' + p.role) : (
+                <select value={p.role} aria-label={`${T('role')}: ${p.full_name}`} onChange={(e) => run(() => renamePerson(p.id, { role: e.target.value }))}>
+                  {['tech', 'manager', 'owner'].map((r) => <option key={r} value={r}>{T('role_' + r)}</option>)}
+                </select>
+              )}</td>
+              <td data-l={T('dept')}>{p.role === 'tech' ? (
+                <select value={p.dept || 'mech'} aria-label={`${T('dept')}: ${p.full_name}`} onChange={(e) => run(() => renamePerson(p.id, { dept: e.target.value }))}>
+                  {DEPTS.map((d) => <option key={d} value={d}>{deptName(lang, d)}</option>)}
+                </select>
+              ) : '—'}</td>
               <td data-l={T('share')}>{p.role === 'tech' ? (
                 <input type="number" min="0" max="100" step="1" key={shares[p.id] ?? 'none'} defaultValue={shares[p.id] ?? ''} placeholder="—" aria-label={`${T('share')}: ${p.full_name}`}
                   style={{ maxWidth: 80, borderColor: shares[p.id] === undefined ? 'var(--red)' : undefined }}

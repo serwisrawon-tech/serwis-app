@@ -16,6 +16,7 @@ function Bar() {
   const links = [
     ['/m', T('nav_board')],
     ['/m/new', T('nav_new')],
+    ['/m/expenses', T('nav_expenses')],
     ['/o', T('nav_reports')],
     ...(me.role === 'owner' ? [['/o/payouts', T('nav_payouts')], ['/o/prices', T('nav_prices')], ['/o/people', T('nav_people')]] : []),
   ];

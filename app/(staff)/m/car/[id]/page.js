@@ -26,20 +26,23 @@ export default function CarPage() {
   const blankPart = { name: '', supplier: '', buy: '', sell: '', vat: 23, qty: 1 };
   const [np, setNp] = useState(blankPart);
   const [method, setMethod] = useState('card');
+  const [dep, setDep] = useState({ amount: '', method: 'cash', note: '' });
+  const [rf, setRf] = useState({ amount: '', method: 'cash', note: '', deduct: false });
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [car, jobs, parts, issues, photos] = await Promise.all([
+    const [car, jobs, parts, issues, photos, pays] = await Promise.all([
       sb().from('cars').select('*, car_clients(name, phone)').eq('id', id).maybeSingle(),
       sb().from('jobs').select('*, services(name_pl, name_ru, name_uz), job_prices(price_net, vat_rate), profiles!jobs_assignee_fkey(full_name)').eq('car_id', id),
       sb().from('car_parts').select('*, by:profiles!car_parts_added_by_fkey(full_name, role)').eq('car_id', id).order('created_at'),
       sb().from('issues').select('*, reporter:profiles!issues_reported_by_fkey(full_name)').eq('car_id', id).order('created_at'),
       sb().from('photos').select('*').eq('car_id', id).order('created_at'),
+      sb().from('car_payments').select('*, by:profiles!car_payments_created_by_fkey(full_name)').eq('car_id', id).order('created_at'),
     ]);
-    const bad = [car, jobs, parts, issues, photos].find((r) => r.error);
+    const bad = [car, jobs, parts, issues, photos, pays].find((r) => r.error);
     if (bad) return console.error(bad.error);
-    const next = { car: car.data, jobs: jobs.data.sort(byPos), parts: parts.data, issues: issues.data, photos: photos.data, urls: {} };
+    const next = { car: car.data, jobs: jobs.data.sort(byPos), parts: parts.data, issues: issues.data, photos: photos.data, pays: pays.data, urls: {} };
     // the page does not wait for photo links
     if (!photos.data.length) return setD(next);
     setD({ ...next, urls: knownUrls(photos.data.map((x) => x.path)) });
@@ -55,6 +58,9 @@ export default function CarPage() {
   if (!d) return <p className="mut">{T('loading')}</p>;
   if (!d.car) return <p>404</p>;
   const { car, jobs, parts, issues, photos, urls } = d;
+  const pays = d.pays || [];
+  const paidDep = pays.filter((p) => p.kind === 'deposit').reduce((a, p) => a + Number(p.amount), 0);
+  const refunded = pays.filter((p) => p.kind === 'refund').reduce((a, p) => a + Number(p.amount), 0);
   const st = carStatus(car, jobs, issues);
   const tt = totals(jobs, parts);
   const noPrice = parts.filter((p) => !(Number(p.sell_net) > 0));
@@ -72,7 +78,9 @@ export default function CarPage() {
       await load();
     } catch (e) {
       console.error(e);
-      toast(e?.message?.includes('jobs_not_done') || e?.message?.includes('open_issues') ? T('cant_close') : T('err'));
+      const m = e?.message || '';
+      toast(m.includes('jobs_not_done') || m.includes('open_issues') ? T('cant_close')
+        : m.includes('refund_too_big') ? T('refund_too_big') : m.includes('need_reason') ? T('need_reason') : m.includes('bad_amount') ? T('bad_amount') : T('err'));
     } finally {
       setBusy(false);
     }
@@ -114,6 +122,24 @@ export default function CarPage() {
   const decide = (i, status) =>
     act(() => sb().from('issues').update({ status, decided_by: me.id, decided_at: new Date().toISOString() }).eq('id', i.id));
   const close = () => act(() => sb().rpc('close_car', { p_car: car.id, p_method: method }));
+  const addDeposit = () => {
+    if (!(Number(dep.amount) > 0)) return toast(T('bad_amount'));
+    act(async () => {
+      const r = await sb().rpc('add_car_payment', { p_car: car.id, p_kind: 'deposit', p_amount: Number(dep.amount), p_method: dep.method, p_note: dep.note });
+      if (!r.error) setDep({ amount: '', method: dep.method, note: '' });
+      return r;
+    });
+  };
+  const addRefund = () => {
+    if (!(Number(rf.amount) > 0)) return toast(T('bad_amount'));
+    if (!rf.note.trim()) return toast(T('need_reason'));
+    act(async () => {
+      const r = await sb().rpc('add_car_payment', { p_car: car.id, p_kind: 'refund', p_amount: Number(rf.amount), p_method: rf.method, p_note: rf.note, p_deduct: rf.deduct });
+      if (!r.error) setRf({ amount: '', method: rf.method, note: '', deduct: false });
+      return r;
+    });
+  };
+  const delPay = (p) => act(() => sb().rpc('delete_car_payment', { p_id: p.id }));
   const addPhotos = () => act(async () => { await uploadAll(sb(), files, { carId: car.id, kind: 'in' }); setFiles([]); });
 
   return (
@@ -292,14 +318,66 @@ export default function CarPage() {
           {!closed && noPrice.length > 0 && (
             <p className="err">{T('parts_no_price')}: {noPrice.map((p) => p.name).join(', ')}</p>
           )}
+          <h3 className="h3">{T('pay_title')}</h3>
+          <table className="tb stack pays">
+            <tbody>
+              {pays.map((p) => {
+                const out = p.kind === 'refund' || p.kind === 'overpay_return';
+                const canDel = me.role === 'owner' || (p.kind === 'deposit' && !closed);
+                return (
+                  <tr key={p.id} className={out ? 'out' : ''}>
+                    <td data-l={T('date')}>{when(p.created_at)}</td>
+                    <td data-l={T('status')}><b>{T(p.kind)}</b>{p.deduct_share && <> · <span className="mut sm">{T('deducted')}</span></>}</td>
+                    <td data-l={T('amount')}><b>{out ? '− ' : ''}{zl(p.amount)}</b></td>
+                    <td data-l={T('paid_by')}>{T(p.method)}</td>
+                    <td data-l={T('note')}>{p.note || ''} <span className="mut sm">{p.by?.full_name || ''}</span></td>
+                    <td>{canDel && <button className="btn sm line" disabled={busy} onClick={() => delPay(p)}>{T('remove')}</button>}</td>
+                  </tr>
+                );
+              })}
+              {!pays.length && <tr><td className="mut">{T('no_payments')}</td></tr>}
+            </tbody>
+          </table>
+
+          {!closed && (
+            <div className="addr">
+              <input type="number" min="0" step="0.01" inputMode="decimal" placeholder={T('deposit_amount')} aria-label={T('deposit_amount')} value={dep.amount} onChange={(e) => setDep({ ...dep, amount: e.target.value })} />
+              <select aria-label={T('deposit') + ' ' + T('paid_by')} value={dep.method} onChange={(e) => setDep({ ...dep, method: e.target.value })}>
+                {['cash', 'card', 'transfer'].map((m) => <option key={m} value={m}>{T(m)}</option>)}
+              </select>
+              <input type="text" placeholder={T('note')} aria-label={T('note')} value={dep.note} onChange={(e) => setDep({ ...dep, note: e.target.value })} />
+              <button className="btn blk" disabled={busy} onClick={addDeposit}>+ {T('add_deposit')}</button>
+            </div>
+          )}
+
+          {!closed && paidDep > 0 && (
+            <div className="tots">
+              <div><span>{T('gross')}</span><b>{zl(tt.gross)}</b></div>
+              <div><span>{T('deposits_paid')}</span><b>− {zl(paidDep)}</b></div>
+              <div className="big"><span>{tt.gross - paidDep >= 0 ? T('left_to_pay') : T('give_back')}</span><b>{zl(Math.abs(tt.gross - paidDep))}</b></div>
+            </div>
+          )}
+
           {closed ? (
-            <p className="paid">{T('closed_info')} {when(car.closed_at)}, {T('paid_by')}: {T(car.pay_method)} · {zl(car.paid_gross)}</p>
+            <>
+              <p className="paid">{T('closed_info')} {when(car.closed_at)}, {T('paid_by')}: {T(car.pay_method)} · {zl(car.paid_gross)}{refunded > 0 && <> · {T('refunded')}: {zl(refunded)}</>}</p>
+              <h3 className="h3">{T('refund_title')}</h3>
+              <div className="addr">
+                <input type="number" min="0" step="0.01" inputMode="decimal" placeholder={T('refund_amount')} aria-label={T('refund_amount')} value={rf.amount} onChange={(e) => setRf({ ...rf, amount: e.target.value })} />
+                <select aria-label={T('refund') + ' ' + T('paid_by')} value={rf.method} onChange={(e) => setRf({ ...rf, method: e.target.value })}>
+                  {['cash', 'card', 'transfer'].map((m) => <option key={m} value={m}>{T(m)}</option>)}
+                </select>
+                <input type="text" placeholder={T('refund_reason_ph')} aria-label={T('reason')} value={rf.note} onChange={(e) => setRf({ ...rf, note: e.target.value })} style={{ gridColumn: 'span 2' }} />
+              </div>
+              <label className="chk"><input type="checkbox" checked={rf.deduct} onChange={(e) => setRf({ ...rf, deduct: e.target.checked })} /> {T('deduct_share')} <span className="mut sm">{T('deduct_hint')}</span></label>
+              <button className="btn red" style={{ marginTop: 8 }} disabled={busy} onClick={addRefund}>{T('do_refund')}</button>
+            </>
           ) : st === 'ready' ? (
             <div className="addr">
               <select aria-label={T('paid_by')} value={method} onChange={(e) => setMethod(e.target.value)}>
                 {['card', 'cash', 'transfer'].map((m) => <option key={m} value={m}>{T(m)}</option>)}
               </select>
-              <button className="btn red" disabled={busy} onClick={close}>{T('close_car')}</button>
+              <button className="btn red" disabled={busy} onClick={close}>{T('close_car')}{paidDep > 0 ? ` · ${tt.gross - paidDep >= 0 ? zl(tt.gross - paidDep) : T('give_back') + ' ' + zl(paidDep - tt.gross)}` : ''}</button>
             </div>
           ) : <p className="mut sm">{T('cant_close')}</p>}
         </div>
@@ -327,6 +405,9 @@ export default function CarPage() {
         .tots .big{background:var(--blk);color:#fff}.tots .big span{color:#bbb}
         .tots .pr b{color:var(--red)}
         .paid{font-weight:700;border-left:5px solid var(--red);padding-left:10px}
+        .pays tr.out td{color:var(--red)}
+        .chk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-weight:600}
+        .chk input{width:22px;height:22px}
       `}</style>
     </>
   );

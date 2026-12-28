@@ -25,6 +25,7 @@ export default function Intake() {
   const [err, setErr] = useState('');
   const [miss, setMiss] = useState([]);
   const [toOrder, setToOrder] = useState([{ name: '', qty: 1 }]);
+  const [dep, setDep] = useState({ amount: '', method: 'cash' });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -84,6 +85,10 @@ export default function Intake() {
       if (need.length) {
         const pr = await sb().from('car_parts').insert(need);
         if (pr.error) throw pr.error;
+      }
+      if (Number(dep.amount) > 0) {
+        const r = await sb().rpc('add_car_payment', { p_car: car.id, p_kind: 'deposit', p_amount: Number(dep.amount), p_method: dep.method, p_note: null });
+        if (r.error) throw r.error;
       }
       await uploadAll(sb(), files, { carId: car.id, kind: 'in' });
       toast(T('saved'));
@@ -167,6 +172,17 @@ export default function Intake() {
         </div>
       ))}
       <button type="button" className="btn sm line" onClick={() => setToOrder([...toOrder, { name: '', qty: 1 }])}>+ {T('add_part')}</button>
+
+      <p style={{ fontWeight: 700, margin: '20px 0 8px' }}>
+        {T('deposit')} <span className="mut sm">({T('optional')})</span>
+      </p>
+      <div className="po">
+        <input type="number" min="0" step="0.01" inputMode="decimal" placeholder={T('deposit_amount')} aria-label={T('deposit_amount')} value={dep.amount}
+          onChange={(e) => setDep({ ...dep, amount: e.target.value })} />
+        <select aria-label={T('deposit') + ' ' + T('paid_by')} value={dep.method} onChange={(e) => setDep({ ...dep, method: e.target.value })} style={{ gridColumn: 'span 2' }}>
+          {['cash', 'card', 'transfer'].map((m) => <option key={m} value={m}>{T(m)}</option>)}
+        </select>
+      </div>
 
       <div style={{ marginTop: 18 }}>
         <PhotoPicker files={files} setFiles={setFiles} label={`${T('photos_in')} (${T('optional')})`} />

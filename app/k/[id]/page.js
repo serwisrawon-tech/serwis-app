@@ -15,12 +15,14 @@ const TXT = {
     work: 'Wykonane prace', parts: 'Części', qty: 'Ilość', unit: 'Cena jedn. brutto', price: 'Cena brutto',
     net: 'Razem netto', vat: 'VAT', gross: 'Do zapłaty', back: 'Wróć do auta', print: 'Drukuj', none: 'Brak',
     missing: 'Uwaga: niektóre pozycje nie mają jeszcze ceny (widoczne tylko dla serwisu).', complaint: 'Zgłoszenie',
+    total: 'Razem brutto', deposit: 'Wpłacona zaliczka', left: 'Pozostało do zapłaty', back_money: 'Do zwrotu', paid: 'Zapłacono', refund: 'Zwrot',
   },
   ru: {
     title: 'Итог ремонта', car: 'Автомобиль', client: 'Клиент', date: 'Дата', vin: 'VIN', mileage: 'Пробег',
     work: 'Выполненные работы', parts: 'Запчасти', qty: 'Кол-во', unit: 'Цена за ед. брутто', price: 'Цена брутто',
     net: 'Итого нетто', vat: 'НДС', gross: 'К оплате', back: 'Назад к авто', print: 'Печать', none: 'Нет',
     missing: 'Внимание: у некоторых позиций ещё нет цены (видно только сервису).', complaint: 'Жалоба',
+    total: 'Итого брутто', deposit: 'Внесена предоплата', left: 'Осталось оплатить', back_money: 'К возврату', paid: 'Оплачено', refund: 'Возврат',
   },
 };
 
@@ -31,12 +33,13 @@ export default function ClientView() {
 
   useEffect(() => {
     (async () => {
-      const [car, jobs, parts] = await Promise.all([
-        sb().from('cars').select('id, make, model, plate, vin, mileage, complaint, car_clients(name)').eq('id', id).maybeSingle(),
+      const [car, jobs, parts, pays] = await Promise.all([
+        sb().from('cars').select('id, make, model, plate, vin, mileage, complaint, closed_at, car_clients(name)').eq('id', id).maybeSingle(),
         sb().from('jobs').select('id, title, position, services(name_pl, name_ru, name_uz), job_prices(price_net, vat_rate)').eq('car_id', id).order('position'),
         sb().from('car_parts').select('id, name, qty, sell_net, vat_rate').eq('car_id', id).order('created_at'),
+        sb().from('car_payments').select('kind, amount').eq('car_id', id),
       ]);
-      setD({ car: car.data, jobs: jobs.data || [], parts: parts.data || [] });
+      setD({ car: car.data, jobs: jobs.data || [], parts: parts.data || [], pays: pays.data || [] });
     })();
   }, [id, setD]);
 
@@ -45,6 +48,8 @@ export default function ClientView() {
   if (!d.car) return <p className="loading">404</p>;
   const { car, jobs, parts } = d;
   const t = totals(jobs, parts);
+  const by = (k) => (d.pays || []).filter((p) => p.kind === k).reduce((a, p) => a + Number(p.amount), 0);
+  const dep = by('deposit'), refund = by('refund');
   const missing = jobs.some((j) => !(Number(j.job_prices?.price_net) > 0)) || parts.some((p) => !(Number(p.sell_net) > 0));
   const money = (n) => (Number(n) > 0 ? zl(n) : '—');
 
@@ -111,7 +116,18 @@ export default function ClientView() {
       <div className="sum">
         <div><span>{L.net}</span><b>{zl(t.net)}</b></div>
         <div><span>{L.vat}</span><b>{zl(t.vat)}</b></div>
-        <div className="tot"><span>{L.gross}</span><b>{zl(t.gross)}</b></div>
+        {car.closed_at ? (
+          <>
+            <div className="tot"><span>{L.paid}</span><b>{zl(t.gross)}</b></div>
+            {refund > 0 && <div><span>{L.refund}</span><b>− {zl(refund)}</b></div>}
+          </>
+        ) : dep > 0 ? (
+          <>
+            <div><span>{L.total}</span><b>{zl(t.gross)}</b></div>
+            <div><span>{L.deposit}</span><b>− {zl(dep)}</b></div>
+            <div className="tot"><span>{t.gross - dep >= 0 ? L.left : L.back_money}</span><b>{zl(Math.abs(t.gross - dep))}</b></div>
+          </>
+        ) : <div className="tot"><span>{L.gross}</span><b>{zl(t.gross)}</b></div>}
       </div>
 
       <style>{`

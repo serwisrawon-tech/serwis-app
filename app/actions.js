@@ -74,12 +74,25 @@ export async function setActive(userId, active) {
 }
 
 // change someone's name and/or login; the login is also their sign-in address
-export async function renamePerson(userId, { name, username }) {
-  await requireOwner();
+export async function renamePerson(userId, { name, username, role, dept }) {
+  const me = await requireOwner();
   const admin = adminClient();
-  const { data: cur } = await admin.from('profiles').select('full_name, username').eq('id', userId).maybeSingle();
+  const { data: cur } = await admin.from('profiles').select('full_name, username, role, dept').eq('id', userId).maybeSingle();
   if (!cur) return { error: 'Nie ma takiej osoby.' };
   const patch = {};
+  if (role !== undefined || dept !== undefined) {
+    const nr = role ?? cur.role;
+    const nd = nr === 'tech' ? (dept ?? cur.dept ?? 'mech') : null;
+    if (!['owner', 'manager', 'tech'].includes(nr)) return { error: 'role' };
+    if (nr === 'tech' && !DEPTS.includes(nd)) return { error: 'Wybierz dział.' };
+    if (nr !== cur.role && userId === me.id) return { error: 'Nie możesz zmienić własnej roli.' };
+    if (cur.role === 'tech' && (nr !== 'tech' || nd !== cur.dept)) {
+      const { count } = await admin.from('jobs').select('id', { count: 'exact', head: true }).eq('assignee', userId).eq('status', 'work');
+      if (count) return { error: 'Najpierw technik musi skończyć prace w toku.' };
+    }
+    if (nr !== cur.role) { patch.role = nr; patch.lang = nr === 'tech' ? 'uz' : 'pl'; }
+    if (nd !== cur.dept) patch.dept = nd;
+  }
   if (name !== undefined) {
     if (!String(name).trim()) return { error: 'Podaj imię.' };
     patch.full_name = String(name).trim();

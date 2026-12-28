@@ -34,10 +34,21 @@ export default function Reports() {
     return { c, t };
   });
   const sum = (k) => per.reduce((a, x) => a + x.t[k], 0);
-  const revenue = d.closed.reduce((a, c) => a + Number(c.paid_gross || 0), 0);
+  const pays = d.pays || [];
+  const refunds = pays.filter((p) => p.kind === 'refund');
+  const refundGross = refunds.reduce((a, p) => a + Number(p.amount), 0);
+  const refundNet = refunds.reduce((a, p) => a + Number(p.amount_net ?? p.amount), 0);
+  const recovered = isOwner ? -(d.adj || []).reduce((a, x) => a + Number(x.amount), 0) : 0;
+  const expNet = isOwner ? (d.expenses || []).reduce((a, e) => a + Number(e.amount_gross) / (1 + Number(e.vat_rate) / 100), 0) : 0;
+  const expByCat = ['fuel', 'supplies', 'tools', 'transport', 'office', 'other']
+    .map((c) => ({ c, v: (d.expenses || []).filter((e) => e.category === c).reduce((a, e) => a + Number(e.amount_gross), 0) })).filter((x) => x.v > 0);
+  const revenue = d.closed.reduce((a, c) => a + Number(c.paid_gross || 0), 0) - refundGross;
+  const finalProfit = per.reduce((a, x) => a + x.t.profit, 0) - refundNet + recovered - expNet;
   const byDept = DEPTS.map((k) => ({ k, v: d.closed.flatMap((c) => c.jobs).filter((j) => j.dept === k).reduce((a, j) => a + Number(j.job_prices?.price_net || 0), 0) }));
   const maxDept = Math.max(1, ...byDept.map((x) => x.v));
-  const pay = ['card', 'cash', 'transfer'].map((m) => ({ m, v: d.closed.filter((c) => c.pay_method === m).reduce((a, c) => a + Number(c.paid_gross || 0), 0) }));
+  const sign = (p) => (p.kind === 'refund' || p.kind === 'overpay_return' ? -1 : 1);
+  const pay = ['card', 'cash', 'transfer'].map((m) => ({ m, v: pays.filter((p) => p.method === m).reduce((a, p) => a + sign(p) * Number(p.amount), 0) }));
+  const cashMax = Math.max(1, ...pay.map((p) => Math.abs(p.v)));
   const dayBars = Array.from({ length: d.days }, (_, i) => {
     const s = new Date(d.since); s.setDate(s.getDate() + i);
     const e = new Date(s); e.setDate(e.getDate() + 1);
@@ -50,8 +61,8 @@ export default function Reports() {
 
   const kpis = [
     [T('revenue_gross'), zl(revenue, 0), 'r'],
-    [T('revenue_net'), zl(sum('net'), 0)],
-    [T('profit'), zl(sum('profit'), 0), 'b'],
+    [T('revenue_net'), zl(sum('net') - refundNet, 0)],
+    [T('profit'), zl(finalProfit, 0), 'b'],
     [T('cars_out'), d.closed.length],
     [T('cars_in'), d.received],
     [T('services_done'), d.done.length],
@@ -70,11 +81,17 @@ export default function Reports() {
           <tbody>
             <tr><td><b>{T('labour')}</b></td><td>{zl(sum('labour'))}</td><td>{isOwner ? <>− {zl(sum('pay'))}<br /><span className="mut sm">{T('worker_pay')}</span></> : '—'}</td><td><b>{zl(sum('labour') - sum('pay'))}</b></td></tr>
             <tr><td><b>{T('parts')}</b></td><td>{zl(sum('partsNet'))}</td><td>− {zl(sum('cost'))}<br /><span className="mut sm">{T('parts_buy')}</span></td><td><b>{zl(sum('partsNet') - sum('cost'))}</b></td></tr>
-            <tr className="ttl"><td>{T('total')}</td><td>{zl(sum('net'))}</td><td>− {zl(sum('pay') + sum('cost'))}</td><td>{zl(sum('profit'))}</td></tr>
+            {refundGross > 0 && (
+              <tr><td><b>{T('refunds')}</b></td><td>− {zl(refundNet)}</td><td>{recovered > 0 ? <>+ {zl(recovered)}<br /><span className="mut sm">{T('refunds_back')}</span></> : '—'}</td><td><b>− {zl(refundNet - recovered)}</b></td></tr>
+            )}
+            {isOwner && (
+              <tr><td><b>{T('expenses')}</b></td><td>—</td><td>− {zl(expNet)}</td><td><b>− {zl(expNet)}</b></td></tr>
+            )}
+            <tr className="ttl"><td>{T('total')}</td><td>{zl(sum('net') - refundNet)}</td><td>− {zl(sum('pay') + sum('cost') + expNet - recovered)}</td><td>{zl(finalProfit)}</td></tr>
           </tbody>
         </table>
       </div>
-      <p className="mut sm">{T('report_note')} {!isOwner && T('before_pay')}</p>
+      <p className="mut sm">{T('report_note')} {!isOwner && <>{T('before_pay')} {T('exp_hidden')}</>}</p>
       {isOwner && unset.length > 0 && <p className="err">{T('share_unset_warn')}: {unset.length}</p>}
 
       <div className="og">
@@ -97,10 +114,17 @@ export default function Reports() {
           {byDept.map((x) => (
             <div key={x.k} className="hb"><span>{deptName(lang, x.k)}</span><div><i style={{ width: `${(x.v / maxDept) * 100}%` }} /></div><b>{zl(x.v, 0)}</b></div>
           ))}
-          <h2 className="h2">{T('payments')}</h2>
+          <h2 className="h2">{T('cash_in')}</h2>
           {pay.map((p) => (
-            <div key={p.m} className="hb"><span>{T(p.m)}</span><div><i className="k" style={{ width: `${revenue ? (p.v / revenue) * 100 : 0}%` }} /></div><b>{zl(p.v, 0)}</b></div>
+            <div key={p.m} className="hb"><span>{T(p.m)}</span><div><i className="k" style={{ width: `${(Math.abs(p.v) / cashMax) * 100}%` }} /></div><b>{zl(p.v, 0)}</b></div>
           ))}
+          <p className="mut sm">{T('cash_hint')}</p>
+          {isOwner && expByCat.length > 0 && (
+            <>
+              <h2 className="h2">{T('expenses')}</h2>
+              {expByCat.map((x) => <div key={x.c} className="hb"><span>{T('cat_' + x.c)}</span><div><i style={{ width: `${(x.v / Math.max(...expByCat.map((y) => y.v))) * 100}%` }} /></div><b>{zl(x.v, 0)}</b></div>)}
+            </>
+          )}
         </section>
       </div>
 
@@ -120,6 +144,25 @@ export default function Reports() {
           </tbody>
         </table>
       </div>
+
+      {refunds.length > 0 && (
+        <>
+          <h2 className="h2">{T('refunds')}</h2>
+          <table className="tb stack">
+            <thead><tr><th>{T('date')}</th><th>{T('car')}</th><th>{T('amount')}</th><th>{T('reason')}</th></tr></thead>
+            <tbody>
+              {refunds.map((p) => (
+                <tr key={p.id}>
+                  <td data-l={T('date')}>{new Date(p.created_at).toLocaleDateString(locale(lang), { day: 'numeric', month: 'short' })}</td>
+                  <td data-l={T('car')}>{p.cars && <Link href={`/m/car/${p.cars.id}`}>{p.cars.make} {p.cars.model}</Link>}</td>
+                  <td data-l={T('amount')}><b>− {zl(p.amount)}</b> <span className="mut sm">{T(p.method)}</span></td>
+                  <td data-l={T('reason')}>{p.note}{p.deduct_share && <> · <span className="mut sm">{T('deducted')}</span></>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
 
       <h2 className="h2">{T('techs')}</h2>
       <table className="tb stack">
