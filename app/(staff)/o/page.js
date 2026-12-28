@@ -14,7 +14,12 @@ export default function Reports() {
   const [range, setRange] = useState('today');
   const [d, setD] = useStored(`report:${range}`);
 
-  useEffect(() => { fetchReport(range).then(setD).catch(console.error); }, [range, setD]);
+  const [fail, setFail] = useState(null);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    setFail(null);
+    fetchReport(range).then(setD).catch((e) => { console.error(e); setFail(e?.message || String(e)); });
+  }, [range, setD, tries]);
 
   const head = (
     <div className="row" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
@@ -24,7 +29,9 @@ export default function Reports() {
       </div>
     </div>
   );
-  if (!d) return <>{head}<p className="mut">{T('loading')}</p><Style /></>;
+  if (!d) return <>{head}{fail ? (
+    <div><p className="err">{T('load_err')}</p><p className="mut sm">{fail}</p><button className="btn blk" onClick={() => setTries(tries + 1)}>{T('retry')}</button></div>
+  ) : <p className="mut">{T('loading')}</p>}<Style /></>;
 
   const per = d.closed.map((c) => {
     const t = totals(c.jobs, c.car_parts);

@@ -15,7 +15,8 @@ export default function Board() {
   const [cars, setCars] = useStored('board');
   const [filt, setFilt] = useState('all');
 
-  const load = useCallback(() => fetchBoard().then(setCars).catch(console.error), [setCars]);
+  const [fail, setFail] = useState(null);
+  const load = useCallback(() => fetchBoard().then((c) => { setFail(null); setCars(c); }).catch((e) => { console.error(e); setFail(e?.message || String(e)); }), [setCars]);
 
   useEffect(() => {
     load();
@@ -23,7 +24,9 @@ export default function Board() {
     return () => clearInterval(i);
   }, [load]);
 
-  if (!cars) return <p className="mut">{T('loading')}</p>;
+  if (!cars) return fail ? (
+    <div><p className="err">{T('load_err')}</p><p className="mut sm">{fail}</p><button className="btn blk" onClick={load}>{T('retry')}</button></div>
+  ) : <p className="mut">{T('loading')}</p>;
   const shown = cars.filter((c) => filt === 'all' || c.jobs.some((j) => j.dept === filt));
   const open = cars.filter((c) => !c.closed_at);
 
