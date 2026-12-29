@@ -1,11 +1,12 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { sb } from '@/lib/supabase';
 import { useMe } from '@/components/Me';
 import { Plate, PhotoGrid, PhotoPicker, Route, toast } from '@/components/ui';
 import ServicePicker from '@/components/ServicePicker';
+import PartPrice, { SupplierSelect } from '@/components/PartPrice';
 import { DEPTS, deptName, svcName, jobTitle, minutesText, locale } from '@/lib/i18n';
 import { carStatus, route, byPos, workedMin } from '@/lib/work';
 import { totals, zl, gross } from '@/lib/money';
@@ -26,6 +27,7 @@ export default function CarPage() {
   const blankPart = { no: '', brand: '', name: '', supplier: '', buy: '', sell: '', vat: 23, qty: 1 };
   const [nums, setNums] = useState([]);
   const [focusPart, setFocusPart] = useState(null);
+  const [priceFor, setPriceFor] = useState(null); // { id: part id or 'new', no, supplier }
   const [np, setNp] = useState(blankPart);
   const [method, setMethod] = useState('card');
   const [dep, setDep] = useState({ amount: '', method: 'cash', note: '' });
@@ -117,7 +119,7 @@ export default function CarPage() {
         buy_net: Number(np.buy) || 0, sell_net: Number(np.sell) || Number(np.buy) || 0, vat_rate: Number(np.vat), added_by: me.id,
         status: Number(np.buy) > 0 ? 'ordered' : 'needed',
       });
-      if (!r.error) setNp(blankPart);
+      if (!r.error) { setNp(blankPart); setPriceFor(null); }
       return r;
     });
   };
@@ -140,6 +142,21 @@ export default function CarPage() {
     }
     await updPart(p, patch);
     if (f) toast(T('found_part'));
+    const sup = patch.supplier || p.supplier;
+    setPriceFor(sup && no.trim() ? { id: p.id, no: no.trim(), supplier: sup } : null);
+  };
+  // choosing a supplier shows its prices for this index
+  const setSupplier = async (p, supplier) => {
+    await updPart(p, { supplier: supplier || null });
+    setPriceFor(supplier && p.part_no ? { id: p.id, no: p.part_no, supplier } : null);
+    if (supplier && !p.part_no) toast(T('pr_noidx'));
+  };
+  const pickPrice = async (p, o) => {
+    const patch = { buy_net: o.net, vat_rate: o.vat };
+    if (!p.name && o.name) patch.name = o.name;
+    if (o.brand) patch.brand = o.brand;
+    await updPart(p, patch);
+    setPriceFor(null);
   };
   const indexNew = async (no) => {
     const f = await lookup(no);
@@ -306,7 +323,7 @@ export default function CarPage() {
               <thead><tr><th>{T('part_no')}</th><th>{T('part')}</th><th>{T('brand')}</th><th>{T('supplier')}</th><th>{T('qty')}</th><th>{T('buy_net')}</th><th>{T('vat')}</th><th>{T('buy_gross')}</th><th>{T('sell_net')}</th><th>{T('status')}</th><th></th></tr></thead>
               <tbody>
                 {parts.map((p, i) => (
-                  <tr key={p.id}>
+                  <Fragment key={p.id}><tr>
                     <td><input type="text" list="part-nums" key={'no' + p.part_no} defaultValue={p.part_no || ''} disabled={closed} aria-label={T('part_no')} autoFocus={focusPart === p.id}
                       style={{ minWidth: 110 }} onBlur={(e) => e.target.value.trim() !== (p.part_no || '') && setIndex(p, e.target.value)} /></td>
                     <td><input type="text" key={'n' + p.name} defaultValue={p.name} disabled={closed} aria-label={T('part_name')} style={p.name ? { minWidth: 150 } : { minWidth: 150, borderColor: 'var(--red)' }}
@@ -314,7 +331,7 @@ export default function CarPage() {
                       {p.by?.role === 'tech' && <><br /><span className="mut sm">{T('requested_by')}: {p.by.full_name}</span></>}</td>
                     <td><input type="text" key={'b' + p.brand} defaultValue={p.brand || ''} disabled={closed} aria-label={T('brand')} style={{ minWidth: 90 }}
                       onBlur={(e) => e.target.value.trim() !== (p.brand || '') && updPart(p, { brand: e.target.value.trim() || null })} /></td>
-                    <td><input type="text" key={p.supplier} defaultValue={p.supplier || ''} disabled={closed} aria-label={T('supplier')} onBlur={(e) => e.target.value.trim() !== (p.supplier || '') && updPart(p, { supplier: e.target.value.trim() || null })} /></td>
+                    <td><SupplierSelect T={T} value={p.supplier} disabled={closed} label={T('supplier')} onChange={(v) => setSupplier(p, v)} /></td>
                     <td><input type="number" min="0" step="1" key={p.qty} defaultValue={p.qty} disabled={closed} style={{ maxWidth: 70 }} onBlur={(e) => Number(e.target.value) !== Number(p.qty) && updPart(p, { qty: Number(e.target.value) || 1 })} /></td>
                     <td><input type="number" min="0" step="1" key={p.buy_net} defaultValue={p.buy_net} disabled={closed} style={Number(p.buy_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.buy_net) && updPart(p, { buy_net: Number(e.target.value) || 0 })} /></td>
                     <td>
@@ -334,6 +351,9 @@ export default function CarPage() {
                       <button className="btn sm line" disabled={busy} onClick={() => act(() => sb().from('car_parts').delete().eq('id', p.id))}>{T('del')}</button>
                     </div>}</td>
                   </tr>
+                  {priceFor?.id === p.id && !closed && (
+                    <tr><td colSpan={11}><PartPrice key={priceFor.no + priceFor.supplier} no={priceFor.no} supplier={priceFor.supplier} lang={lang} T={T} onClose={() => setPriceFor(null)} onPick={(o) => pickPrice(p, o)} /></td></tr>
+                  )}</Fragment>
                 ))}
                 {!parts.length && <tr><td colSpan={11} className="mut">{T('no_parts')}</td></tr>}
               </tbody>
@@ -344,7 +364,11 @@ export default function CarPage() {
               <input type="text" list="part-nums" placeholder={T('part_no')} aria-label={T('part_no') + ' ' + T('add_part')} value={np.no} onChange={(e) => setNp({ ...np, no: e.target.value })} onBlur={(e) => indexNew(e.target.value)} />
               <input type="text" placeholder={T('part_name')} aria-label={T('part_name')} value={np.name} onChange={(e) => setNp({ ...np, name: e.target.value })} />
               <input type="text" placeholder={T('brand')} aria-label={T('brand') + ' ' + T('add_part')} value={np.brand} onChange={(e) => setNp({ ...np, brand: e.target.value })} />
-              <input type="text" placeholder={T('supplier')} aria-label={T('supplier')} value={np.supplier} onChange={(e) => setNp({ ...np, supplier: e.target.value })} />
+              <SupplierSelect T={T} value={np.supplier} label={T('supplier') + ' ' + T('add_part')} onChange={(v) => {
+                setNp((x) => ({ ...x, supplier: v }));
+                if (v && !np.no.trim()) toast(T('pr_noidx'));
+                setPriceFor(v && np.no.trim() ? { id: 'new', no: np.no.trim(), supplier: v } : null);
+              }} />
               <input type="number" placeholder={T('qty')} aria-label={T('qty')} value={np.qty} min="1" onChange={(e) => setNp({ ...np, qty: e.target.value })} />
               <input type="number" placeholder={T('buy_net')} aria-label={T('buy_net')} value={np.buy} min="0" onChange={(e) => setNp({ ...np, buy: e.target.value })} />
               <select aria-label={T('vat')} value={np.vat} onChange={(e) => setNp({ ...np, vat: e.target.value })}>
@@ -353,6 +377,11 @@ export default function CarPage() {
               <input type="number" placeholder={T('sell_net')} aria-label={T('sell_net')} value={np.sell} min="0" onChange={(e) => setNp({ ...np, sell: e.target.value })} />
               <button className="btn blk" disabled={busy} onClick={addPart}>{T('add_part')}</button>
             </div>
+          )}
+
+          {priceFor?.id === 'new' && !closed && (
+            <PartPrice key={priceFor.no + priceFor.supplier} no={priceFor.no} supplier={priceFor.supplier} lang={lang} T={T} onClose={() => setPriceFor(null)}
+              onPick={(o) => { setNp((x) => ({ ...x, buy: String(o.net), vat: o.vat, name: x.name || o.name || '', brand: o.brand || x.brand })); setPriceFor(null); }} />
           )}
 
           <datalist id="part-nums">{nums.map((n) => <option key={n.part_no} value={n.part_no}>{n.name}</option>)}</datalist>
