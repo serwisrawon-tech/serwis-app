@@ -36,7 +36,7 @@ export default function ClientView() {
       const [car, jobs, parts, pays] = await Promise.all([
         sb().from('cars').select('id, make, model, plate, vin, mileage, complaint, closed_at, car_clients(name)').eq('id', id).maybeSingle(),
         sb().from('jobs').select('id, title, position, services(name_pl, name_ru, name_uz), job_prices(price_net, vat_rate)').eq('car_id', id).order('position'),
-        sb().from('car_parts').select('id, name, qty, sell_net, vat_rate').eq('car_id', id).order('created_at'),
+        sb().from('car_parts').select('id, name, qty, sell_net, vat_rate').eq('car_id', id).neq('name', '').order('pos').order('created_at'),
         sb().from('car_payments').select('kind, amount').eq('car_id', id),
       ]);
       setD({ car: car.data, jobs: jobs.data || [], parts: parts.data || [], pays: pays.data || [] });

@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
 
-const PUBLIC = ['/login', '/setup'];
+const PUBLIC = ['/login', '/setup', '/klient'];
 const HOMES = { tech: '/t', owner: '/o', manager: '/m' };
 
 export async function middleware(request) {

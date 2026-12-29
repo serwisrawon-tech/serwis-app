@@ -49,7 +49,7 @@ export default function TechJob() {
   const loadParts = useCallback(async () => {
     if (!carId) return;
     const { data } = await sb().rpc('tech_parts', { p_cars: [carId] });
-    if (data) setParts(data);
+    if (data) setParts(data.filter((p) => p.name));
   }, [carId, setParts]);
   useEffect(() => {
     loadParts();

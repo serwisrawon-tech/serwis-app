@@ -23,7 +23,9 @@ export default function CarPage() {
   const [services, setServices] = useStored('services', []);
   const [picking, setPicking] = useState(null); // ids of services ticked in the catalog, null = closed
   const [nj, setNj] = useState({ dept: 'mech', title: '', price: '', tech: '' });
-  const blankPart = { name: '', supplier: '', buy: '', sell: '', vat: 23, qty: 1 };
+  const blankPart = { no: '', brand: '', name: '', supplier: '', buy: '', sell: '', vat: 23, qty: 1 };
+  const [nums, setNums] = useState([]);
+  const [focusPart, setFocusPart] = useState(null);
   const [np, setNp] = useState(blankPart);
   const [method, setMethod] = useState('card');
   const [dep, setDep] = useState({ amount: '', method: 'cash', note: '' });
@@ -35,7 +37,7 @@ export default function CarPage() {
     const [car, jobs, parts, issues, photos, pays] = await Promise.all([
       sb().from('cars').select('*, car_clients(name, phone)').eq('id', id).maybeSingle(),
       sb().from('jobs').select('*, services(name_pl, name_ru, name_uz), job_prices(price_net, vat_rate), profiles!jobs_assignee_fkey(full_name)').eq('car_id', id),
-      sb().from('car_parts').select('*, by:profiles!car_parts_added_by_fkey(full_name, role)').eq('car_id', id).order('created_at'),
+      sb().from('car_parts').select('*, by:profiles!car_parts_added_by_fkey(full_name, role)').eq('car_id', id).order('pos').order('created_at'),
       sb().from('issues').select('*, reporter:profiles!issues_reported_by_fkey(full_name)').eq('car_id', id).order('created_at'),
       sb().from('photos').select('*').eq('car_id', id).order('created_at'),
       sb().from('car_payments').select('*, by:profiles!car_payments_created_by_fkey(full_name)').eq('car_id', id).order('created_at'),
@@ -52,6 +54,7 @@ export default function CarPage() {
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     fetchServices().then(setServices).catch(console.error);
+    sb().rpc('part_numbers').then((r) => !r.error && setNums(r.data));
     fetchTechs().then(setTechs).catch(console.error);
   }, []);
 
@@ -110,7 +113,7 @@ export default function CarPage() {
     if (!np.name.trim()) return;
     act(async () => {
       const r = await sb().from('car_parts').insert({
-        car_id: car.id, name: np.name.trim(), supplier: np.supplier.trim() || null, qty: Number(np.qty) || 1,
+        car_id: car.id, name: np.name.trim(), part_no: np.no.trim() || null, brand: np.brand.trim() || null, supplier: np.supplier.trim() || null, qty: Number(np.qty) || 1,
         buy_net: Number(np.buy) || 0, sell_net: Number(np.sell) || Number(np.buy) || 0, vat_rate: Number(np.vat), added_by: me.id,
         status: Number(np.buy) > 0 ? 'ordered' : 'needed',
       });
@@ -119,6 +122,41 @@ export default function CarPage() {
     });
   };
   const updPart = (p, patch) => act(() => sb().from('car_parts').update(patch).eq('id', p.id));
+  // the same index bought before: fill name, brand, supplier and purchase price (sale price stays yours)
+  const lookup = async (no) => {
+    if (!no.trim()) return null;
+    const r = await sb().rpc('part_lookup', { p_no: no });
+    return r.error ? null : r.data?.[0] || null;
+  };
+  const setIndex = async (p, no) => {
+    const f = await lookup(no);
+    const patch = { part_no: no.trim() || null };
+    if (f) {
+      if (!p.name) patch.name = f.name;
+      if (!p.brand && f.brand) patch.brand = f.brand;
+      if (!p.supplier && f.supplier) patch.supplier = f.supplier;
+      if (!(Number(p.buy_net) > 0) && Number(f.buy_net) > 0) { patch.buy_net = f.buy_net; patch.vat_rate = f.vat_rate; }
+      if (p.status === 'needed' && patch.buy_net) patch.status = 'ordered';
+    }
+    await updPart(p, patch);
+    if (f) toast(T('found_part'));
+  };
+  const indexNew = async (no) => {
+    const f = await lookup(no);
+    if (f) {
+      setNp((x) => ({ ...x, name: x.name || f.name, brand: x.brand || f.brand || '', supplier: x.supplier || f.supplier || '',
+        buy: x.buy || (Number(f.buy_net) > 0 ? String(f.buy_net) : ''), vat: Number(f.buy_net) > 0 ? Number(f.vat_rate) : x.vat }));
+      toast(T('found_part'));
+    }
+  };
+  // "+" on a row: an empty part right under it
+  const addBelow = (p, i) => act(async () => {
+    const next = parts[i + 1];
+    const pos = next ? (Number(p.pos) + Number(next.pos)) / 2 : Number(p.pos) + 1;
+    const r = await sb().from('car_parts').insert({ car_id: car.id, name: '', qty: 1, buy_net: 0, sell_net: 0, vat_rate: 23, status: 'needed', added_by: me.id, pos }).select('id').single();
+    if (!r.error) setFocusPart(r.data.id);
+    return r;
+  });
   const decide = (i, status) =>
     act(() => sb().from('issues').update({ status, decided_by: me.id, decided_at: new Date().toISOString() }).eq('id', i.id));
   const close = () => act(() => sb().rpc('close_car', { p_car: car.id, p_method: method }));
@@ -264,12 +302,18 @@ export default function CarPage() {
             <div className="iss open"><b>{T('tech_requests')}</b><p style={{ margin: '2px 0 0' }}>{asked.map((p) => `${p.name} × ${Number(p.qty)} (${p.by.full_name})`).join(', ')}</p></div>
           )}
           <div className="scroll">
-            <table className="tb pt" style={{ minWidth: 900 }}>
-              <thead><tr><th>{T('part')}</th><th>{T('supplier')}</th><th>{T('qty')}</th><th>{T('buy_net')}</th><th>{T('vat')}</th><th>{T('buy_gross')}</th><th>{T('sell_net')}</th><th>{T('status')}</th><th></th></tr></thead>
+            <table className="tb pt" style={{ minWidth: 1200 }}>
+              <thead><tr><th>{T('part_no')}</th><th>{T('part')}</th><th>{T('brand')}</th><th>{T('supplier')}</th><th>{T('qty')}</th><th>{T('buy_net')}</th><th>{T('vat')}</th><th>{T('buy_gross')}</th><th>{T('sell_net')}</th><th>{T('status')}</th><th></th></tr></thead>
               <tbody>
-                {parts.map((p) => (
+                {parts.map((p, i) => (
                   <tr key={p.id}>
-                    <td>{p.name}{p.by?.role === 'tech' && <><br /><span className="mut sm">{T('requested_by')}: {p.by.full_name}</span></>}</td>
+                    <td><input type="text" list="part-nums" key={'no' + p.part_no} defaultValue={p.part_no || ''} disabled={closed} aria-label={T('part_no')} autoFocus={focusPart === p.id}
+                      style={{ minWidth: 110 }} onBlur={(e) => e.target.value.trim() !== (p.part_no || '') && setIndex(p, e.target.value)} /></td>
+                    <td><input type="text" key={'n' + p.name} defaultValue={p.name} disabled={closed} aria-label={T('part_name')} style={p.name ? { minWidth: 150 } : { minWidth: 150, borderColor: 'var(--red)' }}
+                      onBlur={(e) => e.target.value.trim() !== p.name && e.target.value.trim() && updPart(p, { name: e.target.value.trim() })} />
+                      {p.by?.role === 'tech' && <><br /><span className="mut sm">{T('requested_by')}: {p.by.full_name}</span></>}</td>
+                    <td><input type="text" key={'b' + p.brand} defaultValue={p.brand || ''} disabled={closed} aria-label={T('brand')} style={{ minWidth: 90 }}
+                      onBlur={(e) => e.target.value.trim() !== (p.brand || '') && updPart(p, { brand: e.target.value.trim() || null })} /></td>
                     <td><input type="text" key={p.supplier} defaultValue={p.supplier || ''} disabled={closed} aria-label={T('supplier')} onBlur={(e) => e.target.value.trim() !== (p.supplier || '') && updPart(p, { supplier: e.target.value.trim() || null })} /></td>
                     <td><input type="number" min="0" step="1" key={p.qty} defaultValue={p.qty} disabled={closed} style={{ maxWidth: 70 }} onBlur={(e) => Number(e.target.value) !== Number(p.qty) && updPart(p, { qty: Number(e.target.value) || 1 })} /></td>
                     <td><input type="number" min="0" step="1" key={p.buy_net} defaultValue={p.buy_net} disabled={closed} style={Number(p.buy_net) > 0 ? undefined : { borderColor: 'var(--red)' }} onBlur={(e) => Number(e.target.value) !== Number(p.buy_net) && updPart(p, { buy_net: Number(e.target.value) || 0 })} /></td>
@@ -285,16 +329,21 @@ export default function CarPage() {
                         {['needed', 'ordered', 'arrived', 'installed'].map((s) => <option key={s} value={s}>{T('part_' + s)}</option>)}
                       </select>
                     </td>
-                    <td>{!closed && <button className="btn sm line" disabled={busy} onClick={() => act(() => sb().from('car_parts').delete().eq('id', p.id))}>{T('del')}</button>}</td>
+                    <td>{!closed && <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+                      <button className="btn sm blk plus" disabled={busy} title={T('add_below')} aria-label={T('add_below')} onClick={() => addBelow(p, i)}>+</button>
+                      <button className="btn sm line" disabled={busy} onClick={() => act(() => sb().from('car_parts').delete().eq('id', p.id))}>{T('del')}</button>
+                    </div>}</td>
                   </tr>
                 ))}
-                {!parts.length && <tr><td colSpan={9} className="mut">{T('no_parts')}</td></tr>}
+                {!parts.length && <tr><td colSpan={11} className="mut">{T('no_parts')}</td></tr>}
               </tbody>
             </table>
           </div>
           {!closed && (
             <div className="addp">
-              <input type="text" placeholder={T('part_name')} aria-label={T('part_name')} value={np.name} onChange={(e) => setNp({ ...np, name: e.target.value })} style={{ gridColumn: 'span 2' }} />
+              <input type="text" list="part-nums" placeholder={T('part_no')} aria-label={T('part_no') + ' ' + T('add_part')} value={np.no} onChange={(e) => setNp({ ...np, no: e.target.value })} onBlur={(e) => indexNew(e.target.value)} />
+              <input type="text" placeholder={T('part_name')} aria-label={T('part_name')} value={np.name} onChange={(e) => setNp({ ...np, name: e.target.value })} />
+              <input type="text" placeholder={T('brand')} aria-label={T('brand') + ' ' + T('add_part')} value={np.brand} onChange={(e) => setNp({ ...np, brand: e.target.value })} />
               <input type="text" placeholder={T('supplier')} aria-label={T('supplier')} value={np.supplier} onChange={(e) => setNp({ ...np, supplier: e.target.value })} />
               <input type="number" placeholder={T('qty')} aria-label={T('qty')} value={np.qty} min="1" onChange={(e) => setNp({ ...np, qty: e.target.value })} />
               <input type="number" placeholder={T('buy_net')} aria-label={T('buy_net')} value={np.buy} min="0" onChange={(e) => setNp({ ...np, buy: e.target.value })} />
@@ -305,6 +354,8 @@ export default function CarPage() {
               <button className="btn blk" disabled={busy} onClick={addPart}>{T('add_part')}</button>
             </div>
           )}
+
+          <datalist id="part-nums">{nums.map((n) => <option key={n.part_no} value={n.part_no}>{n.name}</option>)}</datalist>
 
           <div className="tots">
             <div><span>{T('labour_net')}</span><b>{zl(tt.labour)}</b></div>
@@ -388,7 +439,8 @@ export default function CarPage() {
         .jt textarea{field-sizing:content}
         @media(max-width:1000px){.cg{grid-template-columns:minmax(0,1fr)}}
         .jt td select,.pt td select{min-width:76px}
-        .jt td:nth-child(3) select,.pt td:nth-child(8) select{min-width:128px;max-width:none}
+        .jt td:nth-child(3) select,.pt td:nth-child(10) select{min-width:128px;max-width:none}
+        .plus{font-size:20px;line-height:1;min-width:40px;padding:0}
         .jt td input,.pt td input[type=number]{min-width:78px}
         .pt td:first-child{min-width:120px}
         .dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0}

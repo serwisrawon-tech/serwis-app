@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useStored } from '@/lib/cache';
+import { sb } from '@/lib/supabase';
 import { fetchBoard } from '@/lib/data';
 import { useMe } from '@/components/Me';
 import { Plate, Route } from '@/components/ui';
@@ -16,7 +17,11 @@ export default function Board() {
   const [filt, setFilt] = useState('all');
 
   const [fail, setFail] = useState(null);
-  const load = useCallback(() => fetchBoard().then((c) => { setFail(null); setCars(c); }).catch((e) => { console.error(e); setFail(e?.message || String(e)); }), [setCars]);
+  const [newBk, setNewBk] = useStored('newBookings', 0);
+  const load = useCallback(() => {
+    sb().from('bookings').select('id', { count: 'exact', head: true }).eq('status', 'new').then((r) => !r.error && setNewBk(r.count || 0));
+    return fetchBoard().then((c) => { setFail(null); setCars(c); }).catch((e) => { console.error(e); setFail(e?.message || String(e)); });
+  }, [setCars, setNewBk]);
 
   useEffect(() => {
     load();
@@ -39,7 +44,10 @@ export default function Board() {
             {open.length} {T('in_service')} · {open.filter((c) => c.st === 'issue').length} {T('waiting_decision')}
           </p>
         </div>
-        <Link className="btn red" href="/m/new">+ {T('nav_new')}</Link>
+        <div className="row">
+          {newBk > 0 && <Link className="btn line" href="/m/bookings"><span className="pill red" style={{ marginRight: 6 }}>{newBk}</span>{T('new_bookings')}</Link>}
+          <Link className="btn red" href="/m/new">+ {T('nav_new')}</Link>
+        </div>
       </div>
       <div className="filt">
         {['all', ...DEPTS].map((k) => (
@@ -61,8 +69,8 @@ export default function Board() {
                     <b>{c.make} {c.model}</b>
                     {c.car_clients?.name && <span className="mut sm">{c.car_clients.name}</span>}
                     {s !== 'wait' && c.jobs.some((j) => j.status === 'work' && j.waiting_since) && <span className="pill out">{T('st_wait')}</span>}
-                    {!c.closed_at && c.car_parts.some((x) => x.status === 'needed') && (
-                      <span className="pill blk">{T('parts_todo')}: {c.car_parts.filter((x) => x.status === 'needed').length}</span>
+                    {!c.closed_at && c.car_parts.some((x) => x.status === 'needed' && x.name) && (
+                      <span className="pill blk">{T('parts_todo')}: {c.car_parts.filter((x) => x.status === 'needed' && x.name).length}</span>
                     )}
                     <Route items={route(c.jobs)} name={(d) => deptName(lang, d)} />
                     <span className="mut sm">

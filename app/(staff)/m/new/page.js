@@ -28,9 +28,17 @@ export default function Intake() {
   const [dep, setDep] = useState({ amount: '', method: 'cash' });
   const [busy, setBusy] = useState(false);
 
+  const [booking, setBooking] = useState(null);
   useEffect(() => {
     fetchServices().then(setServices).catch(console.error);
     fetchTechs().then(setTechs).catch(console.error);
+    // opened from a booking: fill in what the client already gave
+    const bid = new URLSearchParams(window.location.search).get('booking');
+    if (bid) sb().from('bookings').select('*').eq('id', bid).maybeSingle().then(({ data: b }) => {
+      if (!b) return;
+      setBooking(b);
+      setF((x) => ({ ...x, make: b.make || '', model: b.model || '', plate: b.plate || '', client: b.name || '', phone: b.phone || '', complaint: b.description || '' }));
+    });
   }, []);
 
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -90,6 +98,7 @@ export default function Intake() {
         const r = await sb().rpc('add_car_payment', { p_car: car.id, p_kind: 'deposit', p_amount: Number(dep.amount), p_method: dep.method, p_note: null });
         if (r.error) throw r.error;
       }
+      if (booking) await sb().from('bookings').update({ status: 'arrived', car_id: car.id }).eq('id', booking.id);
       await uploadAll(sb(), files, { carId: car.id, kind: 'in' });
       toast(T('saved'));
       router.replace(`/m/car/${car.id}`);
